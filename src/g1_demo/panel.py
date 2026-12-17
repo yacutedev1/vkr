@@ -33,6 +33,7 @@ _STATUS_LABELS = {
     "fallen": "ПАДЕНИЕ",
     "max_steps": "лимит шагов",
     "replay_done": "replay готов",
+    "success": "УСПЕХ (цель)",
 }
 
 
@@ -65,6 +66,9 @@ def _status_lines(st: DemoStatus) -> str:
         f"чекпоинт={ckpt}",
         f"{st.props_summary}",
         f"выбран={st.selected_prop_id or '—'}  dirty={st.props_dirty}",
+        "",
+        "— обход —",
+        st.avoid_summary or "задача обхода не выбрана",
         "",
         "— контракт sim↔real —",
         st.contract_summary or "—",
@@ -171,9 +175,21 @@ def _add_common_controls(dpg: Any, put: Any, *, embedded: bool = False) -> None:
             callback=lambda: put("set_task", task="stand_balance"),
         )
         dpg.add_button(
-            label="обход (stub)",
+            label="обход",
             callback=lambda: put("set_task", task="avoid_obstacles"),
         )
+    dpg.add_text("Цель обхода (waypoint xy)")
+    with dpg.group(horizontal=True):
+        dpg.add_input_float(label="goal_x", default_value=2.0, tag="goal_x", width=90)
+        dpg.add_input_float(label="goal_y", default_value=0.0, tag="goal_y", width=90)
+    dpg.add_button(
+        label="Задать цель",
+        callback=lambda: put(
+            "set_goal",
+            x=float(dpg.get_value("goal_x")),
+            y=float(dpg.get_value("goal_y")),
+        ),
+    )
 
     dpg.add_separator()
     dpg.add_text("Объекты сцены (физика)")
@@ -474,6 +490,8 @@ def run_embedded_app(
             ctrl.set_policy(payload.get("policy", ctrl.policy))
         elif cmd == "set_task":
             ctrl.set_task(payload.get("task", ctrl.task_name))
+        elif cmd == "set_goal":
+            ctrl.set_goal(float(payload.get("x", 2.0)), float(payload.get("y", 0.0)))
         elif cmd == "load_checkpoint":
             path = payload.get("path")
             if path:

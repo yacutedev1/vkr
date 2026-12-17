@@ -26,6 +26,7 @@ from g1_demo.props import (
 from g1_sim.episode import reset_episode
 from g1_sim.sim import step
 from g1_task import AvoidObstacles, StandBalance, TaskContract
+from g1_task.avoid_obstacles import DEFAULT_GOAL_XY
 from g1_task.contract import ACTION_DIM
 from g1_train import MlpPolicy
 from g1_twin import (
@@ -40,7 +41,9 @@ from g1_twin import (
 PolicyName = Literal["zeros", "hold", "mlp", "manual"]
 RunMode = Literal["continuous", "steps"]
 TaskName = Literal["none", "stand_balance", "avoid_obstacles"]
-EpisodeUIStatus = Literal["idle", "running", "paused", "fallen", "max_steps", "replay_done"]
+EpisodeUIStatus = Literal[
+    "idle", "running", "paused", "fallen", "max_steps", "replay_done", "success"
+]
 JOINT_GROUPS: dict[str, tuple[int, int]] = {
     "left_leg": (0, 6),
     "right_leg": (6, 12),
@@ -95,6 +98,12 @@ class DemoStatus:
     selected_prop_id: str = ""
     props_count: int = 0
     props_dirty: bool = False
+    goal_x: float = 0.0
+    goal_y: float = 0.0
+    dist_to_goal: float = 0.0
+    goal_progress: float = 0.0
+    in_contact_props: bool = False
+    avoid_summary: str = ""
 
 
 class DemoController:
@@ -120,6 +129,10 @@ class DemoController:
         self.props_dirty = False
         self.viewer_reload_requested = False
         self.props_path = Path("props_layout.json")
+        self.goal_xy = (float(DEFAULT_GOAL_XY[0]), float(DEFAULT_GOAL_XY[1]))
+        self.dist_to_goal = 0.0
+        self.goal_progress = 0.0
+        self.in_contact_props = False
         self.log_path = Path(log_path)
         self.policy: PolicyName = policy
         self.mode: RunMode = mode
@@ -172,7 +185,10 @@ class DemoController:
                 self.model,
                 contract=self.contract,
                 n_props=len(self.props_layout.props),
+                goal_xy=self.goal_xy,
             )
+            if self.data is not None:
+                self.stand_task.on_reset(self.data)
         else:
             self.stand_task = None
 
@@ -180,9 +196,20 @@ class DemoController:
         if self.data is None or self.stand_task is None:
             self.upright = 0.0
             self.height = 0.0
+            self.dist_to_goal = 0.0
+            self.goal_progress = 0.0
+            self.in_contact_props = False
             return
         self.upright = self.stand_task.upright(self.data)
         self.height = self.stand_task.height(self.data)
+        if isinstance(self.stand_task, AvoidObstacles):
+            self.dist_to_goal = self.stand_task.distance_xy(self.data)
+            self.goal_progress = float(self.stand_task._last_progress)
+            self.in_contact_props = self.stand_task.in_contact_with_props(self.data)
+        else:
+            self.dist_to_goal = 0.0
+            self.goal_progress = 0.0
+            self.in_contact_props = False
 
     def load(self, xml_path: Path | str | None = None) -> DemoStatus:
         """Загрузить (или перезагрузить) сцену G1 с текущим layout props."""
@@ -231,6 +258,11 @@ class DemoController:
         self.last_reward = 0.0
         self.episode_return = 0.0
         self.episode_status = "idle"
+        if isinstance(self.stand_task, AvoidObstacles):
+            self.stand_task.set_n_props(len(self.props_layout.props))
+            self.stand_task.refresh_prop_geoms()
+            self.stand_task.set_goal(*self.goal_xy)
+            self.stand_task.on_reset(self.data)
         self._sync_metrics_from_data()
         self.message = "restarted"
         return self.status()
@@ -327,10 +359,21 @@ class DemoController:
         self._sync_metrics_from_data()
         if task == "avoid_obstacles":
             self.message = (
-                f"task=avoid_obstacles (stub обхода, props={len(self.props_layout.props)})"
+                f"task=обход goal=({self.goal_xy[0]:.2f},{self.goal_xy[1]:.2f}) "
+                f"props={len(self.props_layout.props)}"
             )
         else:
             self.message = f"task={task}"
+        return self.status()
+
+    def set_goal(self, x: float, y: float) -> DemoStatus:
+        self.goal_xy = (float(x), float(y))
+        if isinstance(self.stand_task, AvoidObstacles):
+            self.stand_task.set_goal(*self.goal_xy)
+            if self.data is not None:
+                self.stand_task.on_reset(self.data)
+        self._sync_metrics_from_data()
+        self.message = f"цель=({self.goal_xy[0]:.2f}, {self.goal_xy[1]:.2f})"
         return self.status()
 
     def add_prop(self, prop_type: PropType = "box") -> DemoStatus:
@@ -455,9 +498,11 @@ class DemoController:
         if self.mode == "steps" and self.steps_done >= self.steps_target:
             self.message = "steps target already reached; restart first"
             return self.status()
-        if self.episode_status == "fallen":
-            self.message = "fallen; restart first"
+        if self.episode_status in ("fallen", "success"):
+            self.message = f"{self.episode_status}; restart first"
             return self.status()
+        if isinstance(self.stand_task, AvoidObstacles) and self.data is not None:
+            self.stand_task.on_reset(self.data)
         self.running = True
         self.episode_status = "running"
         self.message = "running"
@@ -524,6 +569,16 @@ class DemoController:
             self.last_reward = float(self.stand_task.reward(self.data))
             self.episode_return += self.last_reward
             self._sync_metrics_from_data()
+            if isinstance(self.stand_task, AvoidObstacles) and self.stand_task.succeeded(
+                self.data
+            ):
+                self.running = False
+                self.episode_status = "success"
+                self.message = (
+                    f"цель достигнута d={self.dist_to_goal:.3f} "
+                    f"return={self.episode_return:.4f}"
+                )
+                return True
             if self.stand_task.fallen(self.data):
                 self.running = False
                 self.episode_status = "fallen"
@@ -549,14 +604,14 @@ class DemoController:
         self.tick()
         self.mode = prev_mode
         self.running = was_running
-        if self.episode_status not in ("fallen", "max_steps", "replay_done"):
+        if self.episode_status not in ("fallen", "max_steps", "replay_done", "success"):
             if was_running:
                 self.episode_status = "running"
             elif prev_status == "running":
                 self.episode_status = "paused"
             elif self.episode_status == "idle" and self.steps_done > 0:
                 self.episode_status = "paused"
-        if not was_running and self.episode_status not in ("fallen", "max_steps"):
+        if not was_running and self.episode_status not in ("fallen", "max_steps", "success"):
             self.message = "stepped once"
         return self.status()
 
@@ -845,6 +900,18 @@ class DemoController:
             selected_prop_id=str(self.selected_prop_id),
             props_count=len(self.props_layout.props),
             props_dirty=bool(self.props_dirty),
+            goal_x=float(self.goal_xy[0]),
+            goal_y=float(self.goal_xy[1]),
+            dist_to_goal=float(self.dist_to_goal),
+            goal_progress=float(self.goal_progress),
+            in_contact_props=bool(self.in_contact_props),
+            avoid_summary=(
+                f"цель=({self.goal_xy[0]:.2f},{self.goal_xy[1]:.2f}) "
+                f"d={self.dist_to_goal:.3f} Δ={self.goal_progress:+.4f} "
+                f"контакт={'ДА' if self.in_contact_props else 'нет'}"
+                if self.task_name == "avoid_obstacles"
+                else ""
+            ),
         )
 
     def run_eval(self, max_steps: int | None = None) -> DemoStatus:
@@ -861,7 +928,7 @@ class DemoController:
         while self.running:
             self.tick()
         self.mode = prev_mode
-        if self.episode_status not in ("fallen", "max_steps"):
+        if self.episode_status not in ("fallen", "max_steps", "success"):
             self.episode_status = "max_steps"
         self.message = (
             f"eval done status={self.episode_status} "
