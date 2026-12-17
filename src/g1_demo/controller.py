@@ -18,6 +18,7 @@ import shutil
 import subprocess
 
 from g1_demo.camera import CAMERA_PRESETS, CameraPreset
+from g1_demo.goto_assist import GotoAssist
 from g1_demo.props import (
     Prop,
     PropLayout,
@@ -25,7 +26,10 @@ from g1_demo.props import (
     default_prop,
     load_layout,
     load_scene_with_props,
+    prop_mocap_id,
     save_layout,
+    yaw_deg_from_quat_wxyz,
+    yaw_quat_wxyz,
 )
 from g1_demo.stand_assist import StandAssist
 from g1_sim.episode import reset_episode
@@ -43,7 +47,7 @@ from g1_twin import (
     save_run,
 )
 
-PolicyName = Literal["zeros", "hold", "mlp", "manual", "stand"]
+PolicyName = Literal["zeros", "hold", "mlp", "manual", "stand", "goto"]
 RunMode = Literal["continuous", "steps"]
 TaskName = Literal["none", "stand_balance", "avoid_obstacles"]
 EpisodeUIStatus = Literal[
@@ -211,6 +215,7 @@ class DemoController:
         self.last_experiment_dir = ""
         self.last_experiment_summary = ""
         self.stand_assist: StandAssist | None = None
+        self.goto_assist: GotoAssist | None = None
         self.drag_mode = False
         self.props_frozen = False
         self._log_lines: list[str] = []
@@ -267,12 +272,16 @@ class DemoController:
         )
         self.contract = TaskContract(self.model)
         self.stand_assist = StandAssist(self.model)
+        self.goto_assist = GotoAssist(self.model, goal_xy=self.goal_xy)
         self._ensure_task()
         self.props_dirty = False
         self.viewer_reload_requested = True
         self.reset()
         if self.stand_assist is not None and self.data is not None:
             self.stand_assist.capture_pose(self.data)
+        if self.goto_assist is not None and self.data is not None:
+            self.goto_assist.capture_pose(self.data)
+            self.goto_assist.set_goal(*self.goal_xy)
         n = len(self.props_layout.props)
         self._push_log(f"loaded {self.scene_path.name} (props={n})")
         self.message = f"loaded {self.scene_path.name} (props={n})"
@@ -322,20 +331,28 @@ class DemoController:
             self.stand_task.on_reset(self.data)
         if self.stand_assist is not None:
             self.stand_assist.capture_pose(self.data)
-            if self.policy != "stand":
+            if self.policy not in ("stand", "goto"):
                 self.stand_assist.clear_xfrc(self.data)
+        if self.goto_assist is not None:
+            self.goto_assist.capture_pose(self.data)
+            self.goto_assist.set_goal(*self.goal_xy)
+            if self.policy != "goto":
+                self.goto_assist.clear_xfrc(self.data)
         self._sync_metrics_from_data()
         self.message = "restarted"
         self._push_log("restarted")
         return self.status()
 
     def set_policy(self, policy: PolicyName) -> DemoStatus:
-        if policy not in ("zeros", "hold", "mlp", "manual", "stand"):
+        if policy not in ("zeros", "hold", "mlp", "manual", "stand", "goto"):
             raise ValueError(f"unknown policy {policy!r}")
         if policy == "mlp" and self.mlp_policy is None:
             raise ValueError("mlp policy requires load_checkpoint() first")
-        if self.data is not None and self.stand_assist is not None and policy != "stand":
-            self.stand_assist.clear_xfrc(self.data)
+        if self.data is not None:
+            if self.stand_assist is not None and policy != "stand":
+                self.stand_assist.clear_xfrc(self.data)
+            if self.goto_assist is not None and policy != "goto":
+                self.goto_assist.clear_xfrc(self.data)
         self.policy = policy
         if self.data is not None:
             self._hold_ctrl = np.array(self.data.ctrl, dtype=float, copy=True)
@@ -343,6 +360,12 @@ class DemoController:
                 self.joint_targets = np.array(self.data.ctrl, dtype=float, copy=True)
             if policy == "stand" and self.stand_assist is not None:
                 self.stand_assist.capture_pose(self.data)
+            if policy == "goto":
+                if self.goto_assist is None and self.model is not None:
+                    self.goto_assist = GotoAssist(self.model, goal_xy=self.goal_xy)
+                if self.goto_assist is not None:
+                    self.goto_assist.capture_pose(self.data)
+                    self.goto_assist.set_goal(*self.goal_xy)
         self.message = f"policy={policy}"
         self._push_log(self.message)
         return self.status()
@@ -456,14 +479,33 @@ class DemoController:
             self._push_log(self.message)
             return self.status()
 
-        self._sync_metrics_from_data()
         if task == "avoid_obstacles":
+            # stand/zeros не ведут к цели — включаем демо-локомоцию goto.
+            if self.policy in ("zeros", "hold", "stand", "manual"):
+                if self.goto_assist is None and self.model is not None:
+                    self.goto_assist = GotoAssist(self.model, goal_xy=self.goal_xy)
+                if self.goto_assist is not None and self.data is not None:
+                    self.goto_assist.capture_pose(self.data)
+                    self.goto_assist.set_goal(*self.goal_xy)
+                if self.stand_assist is not None and self.data is not None:
+                    self.stand_assist.clear_xfrc(self.data)
+                self.policy = "goto"
+            self._sync_metrics_from_data()
             self.message = (
-                f"task=обход goal=({self.goal_xy[0]:.2f},{self.goal_xy[1]:.2f}) "
-                f"props={len(self.props_layout.props)}"
+                f"задача=обход; политика={self.policy}; "
+                f"цель=({self.goal_xy[0]:.2f},{self.goal_xy[1]:.2f}); "
+                f"props={len(self.props_layout.props)}. "
+                "Старт — робот идёт к цели (goto-assist)."
             )
-        else:
-            self.message = f"task={task}"
+            self._push_log(self.message)
+            return self.status()
+
+        if self.policy == "goto" and task == "none":
+            if self.goto_assist is not None and self.data is not None:
+                self.goto_assist.clear_xfrc(self.data)
+            self.policy = "zeros"
+        self._sync_metrics_from_data()
+        self.message = f"task={task}"
         self._push_log(self.message)
         return self.status()
 
@@ -473,6 +515,8 @@ class DemoController:
             self.stand_task.set_goal(*self.goal_xy)
             if self.data is not None:
                 self.stand_task.on_reset(self.data)
+        if self.goto_assist is not None:
+            self.goto_assist.set_goal(*self.goal_xy)
         self._sync_metrics_from_data()
         self.message = f"цель=({self.goal_xy[0]:.2f}, {self.goal_xy[1]:.2f})"
         return self.status()
@@ -510,6 +554,50 @@ class DemoController:
         self.message = f"выбран {prop.id} ({prop.type})"
         return self.status()
 
+    def _write_prop_mocap(self, prop: Prop) -> bool:
+        """Записать позу props в ``mocap_pos`` без пересборки MJCF."""
+        if self.model is None or self.data is None:
+            return False
+        mid = prop_mocap_id(self.model, prop.id)
+        if mid is None:
+            return False
+        self.data.mocap_pos[mid] = prop.pos
+        self.data.mocap_quat[mid] = yaw_quat_wxyz(prop.yaw_deg)
+        mujoco.mj_forward(self.model, self.data)
+        return True
+
+    def sync_props_from_mocap(self) -> bool:
+        """Считать позы mocap (в т.ч. после drag в native viewer) в layout."""
+        if self.model is None or self.data is None:
+            return False
+        changed = False
+        for i, prop in enumerate(list(self.props_layout.props)):
+            mid = prop_mocap_id(self.model, prop.id)
+            if mid is None:
+                continue
+            pos = (
+                float(self.data.mocap_pos[mid, 0]),
+                float(self.data.mocap_pos[mid, 1]),
+                float(self.data.mocap_pos[mid, 2]),
+            )
+            yaw = yaw_deg_from_quat_wxyz(self.data.mocap_quat[mid])
+            if (
+                abs(pos[0] - prop.pos[0]) > 1e-6
+                or abs(pos[1] - prop.pos[1]) > 1e-6
+                or abs(pos[2] - prop.pos[2]) > 1e-6
+                or abs(yaw - prop.yaw_deg) > 1e-3
+            ):
+                self.props_layout.props[i] = Prop(
+                    id=prop.id,
+                    type=prop.type,
+                    pos=pos,
+                    size=prop.size,
+                    yaw_deg=yaw,
+                    rgba=prop.rgba,
+                )
+                changed = True
+        return changed
+
     def update_selected_prop(
         self,
         *,
@@ -533,12 +621,16 @@ class DemoController:
             pos[1] = float(y)
         if z is not None:
             pos[2] = float(z)
+        size_changed = False
         if sx is not None:
             size[0] = float(sx)
+            size_changed = True
         if sy is not None:
             size[1] = float(sy)
+            size_changed = True
         if sz is not None:
             size[2] = float(sz)
+            size_changed = True
         yaw = prop.yaw_deg if yaw_deg is None else float(yaw_deg)
         updated = Prop(
             id=prop.id,
@@ -552,6 +644,16 @@ class DemoController:
             if p.id == prop.id:
                 self.props_layout.props[i] = updated
                 break
+        if size_changed:
+            self.props_dirty = True
+            self.message = f"изменён размер {updated.id} — «Применить к физике»"
+            return self.status()
+        if self._write_prop_mocap(updated):
+            self.message = (
+                f"сдвинут {updated.id} live "
+                f"({updated.pos[0]:.2f},{updated.pos[1]:.2f},{updated.pos[2]:.2f})"
+            )
+            return self.status()
         self.props_dirty = True
         self.message = f"изменён {updated.id} (нужно «Применить к физике»)"
         return self.status()
@@ -564,7 +666,7 @@ class DemoController:
         *,
         apply: bool = False,
     ) -> DemoStatus:
-        """Сдвиг выбранного props (кнопки/drag). ``apply=True`` — сразу в физику."""
+        """Сдвиг выбранного props (кнопки/drag). Live mocap; ``apply`` — reload при dirty."""
         prop = self.props_layout.get(self.selected_prop_id)
         if prop is None:
             self.message = "объект не выбран — сначала Выбрать / добавить"
@@ -574,7 +676,7 @@ class DemoController:
             y=prop.pos[1] + float(dy),
             z=prop.pos[2] + float(dz),
         )
-        if apply:
+        if apply and self.props_dirty:
             return self.apply_props()
         return st
 
@@ -584,10 +686,11 @@ class DemoController:
         if self.drag_mode:
             self.pause()
             self.message = (
-                "режим сдвига: стрелки в панели или drag в embedded; "
-                "затем «Применить к физике»"
+                "сдвиг ВКЛ: в native — двойной клик по объекту, Ctrl+ПКМ тянуть; "
+                "в панели — стрелки / drag по кадру embedded. Поза пишется в mocap сразу."
             )
         else:
+            self.sync_props_from_mocap()
             self.message = "режим сдвига выключен"
         self._push_log(self.message)
         return self.status()
@@ -599,16 +702,16 @@ class DemoController:
             self.message = "объект не выбран"
             return self.status()
         st = self.update_selected_prop(x=float(x), y=float(y), z=prop.pos[2])
-        if apply:
+        if apply and self.props_dirty:
             return self.apply_props()
         return st
 
     def apply_props(self) -> DemoStatus:
-        """Пересобрать MjModel с props (физика/коллизии). Viewer нужно relaunch."""
+        """Пересобрать MjModel с props (добавление/удаление/размер). Viewer relaunch."""
         st = self.load(self.scene_path)
         self.message = (
-            f"физика обновлена, props={len(self.props_layout.props)}; "
-            "viewer перезапускается"
+            f"физика обновлена, props={len(self.props_layout.props)} (mocap); "
+            "viewer перезапускается. Дальше позу можно двигать live без reload."
         )
         return st
 
@@ -687,8 +790,15 @@ class DemoController:
             if self.stand_assist is None or self.data is None:
                 return np.zeros(self.model.nu, dtype=float)
             return self.stand_assist.apply(self.data)
-        if self.data is not None and self.stand_assist is not None:
-            self.stand_assist.clear_xfrc(self.data)
+        if self.policy == "goto":
+            if self.goto_assist is None or self.data is None:
+                return np.zeros(self.model.nu, dtype=float)
+            return self.goto_assist.apply(self.data)
+        if self.data is not None:
+            if self.stand_assist is not None:
+                self.stand_assist.clear_xfrc(self.data)
+            if self.goto_assist is not None:
+                self.goto_assist.clear_xfrc(self.data)
         return np.zeros(self.model.nu, dtype=float)
 
     def tick(self) -> bool:

@@ -38,11 +38,19 @@ def test_nudge_prop_and_apply(tmp_path: Path):
     ctrl.load()
     ctrl.add_prop("box")
     x0 = ctrl.props_layout.props[0].pos[0]
-    ctrl.nudge_prop(dx=0.1)
-    assert abs(ctrl.props_layout.props[0].pos[0] - (x0 + 0.1)) < 1e-9
     assert ctrl.props_dirty
     ctrl.apply_props()
     assert not ctrl.props_dirty
+    # После apply поза пишется в mocap live — без dirty/reload.
+    ctrl.nudge_prop(dx=0.1)
+    assert abs(ctrl.props_layout.props[0].pos[0] - (x0 + 0.1)) < 1e-9
+    assert not ctrl.props_dirty
+    mid = None
+    from g1_demo.props import prop_mocap_id
+
+    mid = prop_mocap_id(ctrl.model, ctrl.props_layout.props[0].id)  # type: ignore[arg-type]
+    assert mid is not None
+    assert abs(float(ctrl.data.mocap_pos[mid, 0]) - (x0 + 0.1)) < 1e-6  # type: ignore[index]
 
 
 def test_save_and_copy_log(tmp_path: Path):

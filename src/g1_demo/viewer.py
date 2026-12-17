@@ -24,11 +24,12 @@ _HELP = """
   .       Один шаг
   C       Непрерывный режим
   T       Режим шагов
-  1/2/3/4 Политика нули / hold / mlp / ручная
-  B/N     Задача стойка / нет
+  1/2/3/4/5 Политика нули / hold / mlp / ручная / goto
+  B/N/V   Задача стойка / нет / обход (включает goto)
   F/G/H/J Камера: спереди / сбоку / сверху / по умолчанию
   -/=     Скорость 0.25× / 1× ; 0 → 2×
   E       Эксперимент (артефакты в experiment_out)
+  Props: после «Применить» — двойной клик по объекту, Ctrl+ПКМ тянуть (mocap)
   Q       Выход (закрыть окно)
 """
 
@@ -182,7 +183,10 @@ def run_native_viewer(
         f"политика={ctrl.policy} лог={ctrl.log_path}"
         + (f" ckpt={ctrl.checkpoint_path}" if ctrl.checkpoint_path else "")
     )
-    print("После «Применить к физике» окно viewer пересоздаётся (props).")
+    print(
+        "Props: «Применить» пересоздаёт viewer (добавление/размер). "
+        "Позу двигайте на сцене: двойной клик + Ctrl+ПКМ (mocap)."
+    )
 
     cmd_q: Queue | None = None
     status_q: Queue | None = None
@@ -240,6 +244,8 @@ def run_native_viewer(
                 ctrl.message = "mlp: сначала загрузите чекпоинт"
         elif ch == "4":
             ctrl.set_policy("manual")
+        elif ch == "5":
+            ctrl.set_policy("goto")
         elif ch == "b":
             ctrl.set_task("stand_balance")
         elif ch == "n":
@@ -308,6 +314,8 @@ def run_native_viewer(
                 else:
                     last = now
 
+                # Native mocap-drag → layout (позы объектов на сцене).
+                ctrl.sync_props_from_mocap()
                 handle.sync()
                 if status_q is not None:
                     try:

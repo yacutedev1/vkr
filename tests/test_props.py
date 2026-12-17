@@ -30,9 +30,11 @@ def test_compose_and_load_adds_bodies():
     layout.add(Prop(id="obstacle", type="box", pos=(1.5, 0.0, 0.25), size=(0.3, 0.3, 0.25)))
     xml = compose_scene_xml(layout)
     assert "prop_obstacle" in xml
+    assert 'mocap="true"' in xml
     model, data = load_scene_with_props(layout)
     assert model.nbody > empty_model.nbody
-    assert model.nq == empty_model.nq  # fixed props — без новых qpos
+    assert model.nq == empty_model.nq  # mocap props — без новых qpos
+    assert model.nmocap == empty_model.nmocap + 1
     # geom существует
     gid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "prop_obstacle_geom")
     assert gid >= 0

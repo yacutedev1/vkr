@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -25,9 +26,34 @@ def _safe_id(raw: str) -> str:
     return cleaned[:48]
 
 
+def prop_body_name(prop_id: str) -> str:
+    return f"prop_{_safe_id(prop_id)}"
+
+
+def prop_mocap_id(model: mujoco.MjModel, prop_id: str) -> int | None:
+    """Индекс ``data.mocap_pos`` для props-body, либо ``None`` если нет mocap."""
+    bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, prop_body_name(prop_id))
+    if bid < 0:
+        return None
+    mid = int(model.body_mocapid[bid])
+    return mid if mid >= 0 else None
+
+
+def yaw_quat_wxyz(yaw_deg: float) -> tuple[float, float, float, float]:
+    """Кватернион MuJoCo (wxyz) для поворота вокруг Z."""
+    half = math.radians(float(yaw_deg)) * 0.5
+    return (math.cos(half), 0.0, 0.0, math.sin(half))
+
+
+def yaw_deg_from_quat_wxyz(quat: tuple[float, float, float, float] | list[float]) -> float:
+    w, x, y, z = (float(q) for q in quat)
+    # yaw from wxyz around Z (x≈y≈0 для нашего props)
+    return math.degrees(2.0 * math.atan2(z, w))
+
+
 @dataclass
 class Prop:
-    """Один объект в сцене (фиксированное body + geom с контактами)."""
+    """Один объект в сцене (mocap body + geom с контактами — live-drag без reload)."""
 
     id: str
     type: PropType = "box"
@@ -89,8 +115,9 @@ class Prop:
                 f'<geom name="{name}_geom" type="sphere" size="{r:.6f}" '
                 f'rgba="{rgba}" contype="1" conaffinity="1"/>'
             )
+        # mocap=true: native viewer и demo могут двигать объект без пересборки MJCF.
         return (
-            f'    <body name="{name}" pos="{pos}" euler="0 0 {yaw}">\n'
+            f'    <body name="{name}" mocap="true" pos="{pos}" euler="0 0 {yaw}">\n'
             f"      {geom}\n"
             f"    </body>"
         )

@@ -278,7 +278,7 @@ def _add_common_controls(dpg: Any, put: Any, *, embedded: bool = False) -> None:
             label="Загрузить layout",
             callback=lambda: put("load_props", path=dpg.get_value("props_path")),
         )
-    dpg.add_text("Сдвиг вручную (после — Применить к физике)")
+    dpg.add_text("Сдвиг на сцене (mocap, без reload позы)")
     with dpg.group(horizontal=True):
         dpg.add_button(
             label="Сдвиг ВКЛ",
@@ -296,12 +296,14 @@ def _add_common_controls(dpg: Any, put: Any, *, embedded: bool = False) -> None:
         dpg.add_button(label="z+", callback=lambda: put("nudge_prop", dz=0.05))
         dpg.add_button(label="z-", callback=lambda: put("nudge_prop", dz=-0.05))
     dpg.add_button(
-        label="Сдвинуть и применить",
+        label="Синхронизировать сцену",
         callback=lambda: put("nudge_prop", dx=0.0, dy=0.0, dz=0.0, apply=True),
     )
     dpg.add_text(
-        "Embedded: при «Сдвиг ВКЛ» тяните мышью по кадру (пол). "
-        "Native: стрелки выше → Применить к физике."
+        "1) Добавить объект → «Применить к физике» (один раз).\n"
+        "2) Native viewer: двойной клик по объекту, Ctrl+ПКМ тянуть.\n"
+        "3) Embedded: «Сдвиг ВКЛ» и тянуть мышью по кадру.\n"
+        "4) Стрелки ←→↑↓ двигают сразу. Reload только для размера/добавления."
     )
 
     dpg.add_separator()
@@ -310,6 +312,7 @@ def _add_common_controls(dpg: Any, put: Any, *, embedded: bool = False) -> None:
         dpg.add_button(label="нули", callback=lambda: put("set_policy", policy="zeros"))
         dpg.add_button(label="hold", callback=lambda: put("set_policy", policy="hold"))
         dpg.add_button(label="stand", callback=lambda: put("set_policy", policy="stand"))
+        dpg.add_button(label="goto", callback=lambda: put("set_policy", policy="goto"))
         dpg.add_button(label="mlp", callback=lambda: put("set_policy", policy="mlp"))
         dpg.add_button(
             label="ручная",
@@ -689,13 +692,14 @@ def run_embedded_app(
         if not drag_state["down"]:
             return
         drag_state["down"] = False
+        # Поза уже в mocap; reload только если layout dirty (размер/добавление).
         if ctrl.drag_mode and ctrl.props_dirty:
             ctrl.apply_props()
             nonlocal renderer
             assert ctrl.model is not None
             renderer = mujoco.Renderer(ctrl.model, height=img_h, width=img_w)
-            refresh_labels()
-            sync_texture()
+        refresh_labels()
+        sync_texture()
 
     def on_scene_mouse_drag() -> None:
         if not (ctrl.drag_mode and drag_state["down"]):
@@ -704,6 +708,7 @@ def run_embedded_app(
         if xy is not None:
             ctrl.place_prop_xy(xy[0], xy[1], apply=False)
             refresh_labels()
+            sync_texture()
 
     dpg.create_viewport(title="Визуальное демо G1", width=img_w + 420, height=max(img_h + 40, 900))
     with dpg.window(label="Визуальное демо G1", tag="root"):
