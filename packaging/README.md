@@ -1,0 +1,70 @@
+# Standalone Windows build (`g1_demo`)
+
+PyInstaller **onedir** bundle: one folder with `g1_demo.exe`, MuJoCo native libs, and G1 MJCF/meshes. End users do **not** need Python.
+
+## Why onedir (not onefile)
+
+MuJoCo loads DLLs and `plugin/` shared libraries by filesystem path. onefile extracts to a temp dir and is brittle on Windows; onedir keeps a stable layout next to the exe. A single `Launch_G1_Demo.bat` shortcut sits beside the folder.
+
+## Build (Windows only for a `.exe`)
+
+Prerequisites on the **builder** machine:
+
+- Windows 10/11 x64
+- Python 3.10+ (`py` or `python` on PATH)
+
+One command from the repo root:
+
+```bat
+scripts\build_windows_exe.bat
+```
+
+or:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_windows_exe.ps1
+```
+
+Optional: `-Clean` recreates `.venv-build`; `-SkipInstall` reuses an already-prepared venv.
+
+What the script does:
+
+1. Creates `.venv-build`
+2. `pip install ".[demo]" pyinstaller` (non-editable, so package data is in site-packages)
+3. Runs `PyInstaller packaging\g1_demo.spec`
+4. Writes `dist\Launch_G1_Demo.bat`
+
+Outputs:
+
+```
+dist\
+  Launch_G1_Demo.bat
+  g1_demo\
+    g1_demo.exe
+    _internal\          # DLLs, plugins, g1_assets XML/STL, …
+```
+
+Smoke test:
+
+```bat
+dist\g1_demo\g1_demo.exe --mode snapshot -o dist\smoke.png
+```
+
+## Distribute to colleagues
+
+1. Zip `dist\g1_demo` (include `_internal` entirely).
+2. Optionally add `dist\Launch_G1_Demo.bat` next to the zip contents so double-click works after unpack.
+3. Send the zip (USB / shared drive / release asset). Recipients unpack and run — no pip, no venv, no Python install.
+
+Do not ship only `g1_demo.exe` without `_internal`.
+
+## Files
+
+| File | Role |
+|---|---|
+| `g1_demo_entry.py` | Frozen entry (`freeze_support` for the dearpygui panel process) |
+| `g1_demo.spec` | Analysis/COLLECT: `g1_assets` data + mujoco/dearpygui/glfw |
+
+## Linux/mac note
+
+The same spec can produce a native binary for smoke-testing packaging (e.g. `--mode snapshot`). That artifact is **not** a Windows `.exe` and cannot be handed to Windows users.

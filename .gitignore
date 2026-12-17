@@ -6,6 +6,7 @@ dist/
 build/
 .pytest_cache/
 .venv/
+.venv-build/
 venv/
 *.log
 .coverage

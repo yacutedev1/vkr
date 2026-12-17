@@ -53,9 +53,43 @@ python3 -m g1_sim.episode --replay --log /tmp/g1_run.npz --check
 
 ### Визуальное демо (защита / показ)
 
-**Windows:** дважды кликнуть `scripts\run_g1_demo.bat` в проводнике (или запустить `scripts\run_g1_demo.ps1`). Скрипт сам найдёт Python, при первом запуске создаст `.venv` рядом с репо и поставит пакет с extras `demo`, затем откроет демо. Нужен установленный Python 3.10+ с галкой Add to PATH.
+#### Windows без Python (standalone exe)
 
-Linux / macOS — одна команда, официальный passive viewer + панель:
+Сборка **onedir** через PyInstaller (на машине сборщика нужен Python; у коллег — нет).
+
+```bat
+scripts\build_windows_exe.bat
+```
+
+Эквивалент:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_windows_exe.ps1
+```
+
+Результат:
+
+| Путь | Назначение |
+|---|---|
+| `dist\g1_demo\g1_demo.exe` | сам демо-бинарник |
+| `dist\g1_demo\_internal\` | MuJoCo DLL, плагины, MJCF/STL |
+| `dist\Launch_G1_Demo.bat` | ярлык «рядом» — двойной клик |
+
+Раздать коллегам: заархивировать папку `dist\g1_demo` (+ опционально `Launch_G1_Demo.bat`), передать zip. Распаковать и запустить `g1_demo.exe` или ярлык. Python / pip / venv не нужны. Размер бандла большой (~100+ MB) — нормально.
+
+Smoke после сборки:
+
+```bat
+dist\g1_demo\g1_demo.exe --mode snapshot -o dist\smoke.png
+```
+
+Подробности: `packaging/README.md`. Spec: `packaging/g1_demo.spec`. Сборку `.exe` нужно делать на Windows; Linux/mac дают ELF/Mach-O, не Windows PE.
+
+#### Windows с установленным Python
+
+Дважды кликнуть `scripts\run_g1_demo.bat` (или `scripts\run_g1_demo.ps1`). Скрипт найдёт Python, при первом запуске создаст `.venv` и поставит `.[demo]`. Нужен Python 3.10+ с Add to PATH.
+
+#### Linux / macOS
 
 ```bash
 python3 -m g1_demo
@@ -75,8 +109,6 @@ python3 -m g1_demo
 CLI `g1_sim.episode` не менялся.
 
 После установки пакета: `g1-sim --steps 10`, `g1-episode --steps 20 --log run.npz`, `g1-demo`.
-
-Отдельный `.exe` через PyInstaller в этот каркас не входит; при необходимости сборки «одного файла» позже можно обернуть `python -m g1_demo` тем же entry point, что использует bat.
 
 Ожидаемые размеры скомпилированной сцены: `nq=36`, `nv=35`, `nu=29`. Свободное основание `floating_base_joint` в 29 актуаторов не входит.
 
