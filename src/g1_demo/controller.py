@@ -16,9 +16,10 @@ from g1_assets import SCENE_XML
 from g1_sim.episode import reset_episode
 from g1_sim.sim import load_scene, step
 from g1_task import StandBalance, TaskContract
+from g1_train import MlpPolicy
 from g1_twin import RunLog, load_run, replay_run, save_run
 
-PolicyName = Literal["zeros", "hold"]
+PolicyName = Literal["zeros", "hold", "mlp"]
 RunMode = Literal["continuous", "steps"]
 TaskName = Literal["none", "stand_balance"]
 EpisodeUIStatus = Literal["idle", "running", "paused", "fallen", "max_steps", "replay_done"]
@@ -46,11 +47,12 @@ class DemoStatus:
     height: float
     log_path: str
     scene_path: str
+    checkpoint_path: str
     message: str = ""
 
 
 class DemoController:
-    """Управление коротким open-loop прогоном G1 без GUI."""
+    """Управление коротким прогоном G1 без GUI (open-loop или MLP из файла)."""
 
     def __init__(
         self,
@@ -60,6 +62,7 @@ class DemoController:
         mode: RunMode = "continuous",
         task: TaskName = "none",
         steps_target: int = 100,
+        checkpoint_path: Path | str | None = None,
     ) -> None:
         self.model: mujoco.MjModel | None = None
         self.data: mujoco.MjData | None = None
@@ -79,6 +82,8 @@ class DemoController:
         self.episode_status: EpisodeUIStatus = "idle"
         self.upright = 0.0
         self.height = 0.0
+        self.checkpoint_path = Path(checkpoint_path) if checkpoint_path is not None else Path("")
+        self.mlp_policy: MlpPolicy | None = None
         self._hold_ctrl: np.ndarray | None = None
         self._initial_qpos: np.ndarray | None = None
         self._initial_qvel: np.ndarray | None = None
@@ -142,12 +147,24 @@ class DemoController:
         return self.status()
 
     def set_policy(self, policy: PolicyName) -> DemoStatus:
-        if policy not in ("zeros", "hold"):
+        if policy not in ("zeros", "hold", "mlp"):
             raise ValueError(f"unknown policy {policy!r}")
+        if policy == "mlp" and self.mlp_policy is None:
+            raise ValueError("mlp policy requires load_checkpoint() first")
         self.policy = policy
         if self.data is not None:
             self._hold_ctrl = np.array(self.data.ctrl, dtype=float, copy=True)
         self.message = f"policy={policy}"
+        return self.status()
+
+    def load_checkpoint(self, path: Path | str) -> DemoStatus:
+        """Загрузить numpy MLP из ``g1_train`` чекпоинта и включить policy=mlp."""
+        src = Path(path)
+        policy, _meta = MlpPolicy.load(src)
+        self.mlp_policy = policy
+        self.checkpoint_path = src
+        self.policy = "mlp"
+        self.message = f"checkpoint={src.name} policy=mlp"
         return self.status()
 
     def set_task(self, task: TaskName) -> DemoStatus:
@@ -199,6 +216,12 @@ class DemoController:
             if self._replay_index >= len(self._replay_commands):
                 return np.zeros(self.model.nu, dtype=float)
             return np.asarray(self._replay_commands[self._replay_index], dtype=float)
+        if self.policy == "mlp":
+            if self.mlp_policy is None or self.data is None:
+                raise RuntimeError("mlp policy not loaded")
+            obs = self.contract.observe(self.data).as_vector()
+            action, _, _ = self.mlp_policy.act(obs, deterministic=True)
+            return np.asarray(action, dtype=float)
         if self.policy == "hold":
             assert self._hold_ctrl is not None
             return np.asarray(self._hold_ctrl, dtype=float)
@@ -384,5 +407,28 @@ class DemoController:
             height=float(self.height),
             log_path=str(self.log_path),
             scene_path=str(self.scene_path),
+            checkpoint_path=str(self.checkpoint_path) if self.checkpoint_path else "",
             message=self.message,
         )
+
+    def run_eval(self, max_steps: int | None = None) -> DemoStatus:
+        """Headless-прогон до падения / max_steps; печатает метрики через status."""
+        if self.model is None or self.data is None:
+            self.message = "scene not loaded"
+            return self.status()
+        target = self.steps_target if max_steps is None else max(0, int(max_steps))
+        self.reset()
+        prev_mode = self.mode
+        self.mode = "steps"
+        self.steps_target = target
+        self.start()
+        while self.running:
+            self.tick()
+        self.mode = prev_mode
+        if self.episode_status not in ("fallen", "max_steps"):
+            self.episode_status = "max_steps"
+        self.message = (
+            f"eval done status={self.episode_status} "
+            f"return={self.episode_return:.4f} steps={self.steps_done}"
+        )
+        return self.status()

@@ -12,17 +12,19 @@ def build_parser() -> argparse.ArgumentParser:
         prog="g1-demo",
         description=(
             "Визуальное демо Unitree G1 29 DOF: MuJoCo viewer / панель управления, "
-            "Start/Pause/Reset, RunLog NPZ, replay. Без ROS/Warp/RL."
+            "Start/Pause/Reset, RunLog NPZ, replay, загрузка MLP-политики. "
+            "Без ROS/Warp."
         ),
     )
     parser.add_argument(
         "--mode",
-        choices=("native", "embedded", "snapshot"),
+        choices=("native", "embedded", "snapshot", "eval"),
         default="native",
         help=(
             "native: mujoco.viewer + панель; "
             "embedded: одно окно dearpygui с кадром; "
-            "snapshot: offscreen PNG без GUI"
+            "snapshot: offscreen PNG без GUI; "
+            "eval: headless прогон политики, печать return"
         ),
     )
     parser.add_argument(
@@ -38,9 +40,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--policy",
-        choices=("zeros", "hold"),
+        choices=("zeros", "hold", "mlp"),
         default="zeros",
-        help="open-loop политика",
+        help="zeros/hold open-loop или mlp (нужен --checkpoint)",
+    )
+    parser.add_argument(
+        "--checkpoint",
+        type=Path,
+        default=None,
+        help="чекпоинт g1_train (.npz); включает policy=mlp",
     )
     parser.add_argument(
         "--task",
@@ -59,7 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--steps",
         type=int,
         default=100,
-        help="steps_target при --run-mode steps",
+        help="steps_target при --run-mode steps / --mode eval",
     )
     parser.add_argument(
         "--output",
@@ -80,11 +88,45 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
+    if args.checkpoint is not None and args.policy == "zeros":
+        args.policy = "mlp"
+    if args.policy == "mlp" and args.checkpoint is None:
+        print("policy=mlp requires --checkpoint", file=sys.stderr)
+        return 2
+
     if args.mode == "snapshot":
         from g1_demo.snapshot import render_snapshot
 
         path = render_snapshot(args.output, steps=args.snapshot_steps)
         print(f"saved={path}")
+        return 0
+
+    if args.mode == "eval":
+        from g1_demo.controller import DemoController
+
+        task = args.task if args.task != "none" else "stand_balance"
+        ctrl = DemoController(
+            log_path=args.log,
+            policy="zeros",
+            mode="steps",
+            task=task,
+            steps_target=args.steps,
+        )
+        ctrl.load()
+        if args.checkpoint is not None:
+            ctrl.load_checkpoint(args.checkpoint)
+        elif args.policy == "hold":
+            ctrl.set_policy("hold")
+        st = ctrl.run_eval(max_steps=args.steps)
+        print(f"task={st.task}")
+        print(f"policy={st.policy}")
+        if st.checkpoint_path:
+            print(f"checkpoint={st.checkpoint_path}")
+        print(f"status={st.episode_status}")
+        print(f"steps={st.steps_done}")
+        print(f"return={st.episode_return:.4f}")
+        print(f"upright={st.upright:.4f}")
+        print(f"height={st.height:.4f}")
         return 0
 
     if args.mode == "embedded":
@@ -96,6 +138,7 @@ def main(argv: list[str] | None = None) -> int:
             mode=args.run_mode,
             task=args.task,
             steps_target=args.steps,
+            checkpoint_path=args.checkpoint,
         )
 
     from g1_demo.viewer import run_native_viewer
@@ -107,6 +150,7 @@ def main(argv: list[str] | None = None) -> int:
         task=args.task,
         steps_target=args.steps,
         panel=not args.no_panel,
+        checkpoint_path=args.checkpoint,
     )
 
 

@@ -20,6 +20,7 @@ demo = ["dearpygui>=1.10"]
 g1-sim = "g1_sim.cli:main"
 g1-episode = "g1_sim.episode.cli:main"
 g1-demo = "g1_demo.cli:main"
+g1-train = "g1_train.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

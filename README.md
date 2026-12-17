@@ -1,8 +1,8 @@
 # Каркас Python / MuJoCo для Unitree G1 29 DOF
 
-Локальный каркас сценария A: сцена G1 открывается пакетом `mujoco`, делается шаг физики, порядок суставов берётся из актуаторов модели `0..28`. Есть цикл эпизода, журнал на диск (NPZ), CPU-replay, MVP-задача удержания стойки и визуальное демо для защиты.
+Локальный каркас сценария A: сцена G1 открывается пакетом `mujoco`, делается шаг физики, порядок суставов берётся из актуаторов модели `0..28`. Есть цикл эпизода, журнал на диск (NPZ), CPU-replay, MVP-задача удержания стойки, демонстрационный CPU-trainer политики и визуальное демо для защиты.
 
-ROS 2, симулятор `unitree_mujoco`, DDS, Warp и обучение политики в этот каркас не входят. Расчёт идёт на CPU.
+ROS 2, симулятор `unitree_mujoco`, DDS и Warp в этот каркас не входят. Расчёт и обучение идут на CPU (numpy MLP, без torch/GPU). Trainer — демонстрационный для ВКР, не SOTA.
 
 ## Состав
 
@@ -13,7 +13,8 @@ ROS 2, симулятор `unitree_mujoco`, DDS, Warp и обучение пол
 | `g1_sim` | загрузка сцены, `mj_step`, цикл эпизода, CLI |
 | `g1_twin` | `RunLog`, NPZ save/load, CPU-replay |
 | `g1_task` | контракт (суставы `0..28` + IMU) и MVP `StandBalance` (награда / падение) |
-| `g1_demo` | GUI-демо: выбор задачи, Start/Pause/Reset, reward/return/status, Save/Replay NPZ |
+| `g1_train` | демо CPU-trainer: REINFORCE + baseline, numpy MLP, чекпоинт `.npz` |
+| `g1_demo` | GUI-демо: задача, политика (zeros/hold/mlp), reward/return/status, Save/Replay NPZ |
 
 Ассеты скопированы из [unitree_mujoco](https://github.com/unitreerobotics/unitree_mujoco), коммит `1eb6642e3f3fdfb7fb13a9794fd6a2dd93ea0e7d`. Исходные пути и проверка: `src/g1_assets/SOURCE.md`. Лицензия BSD 3-Clause: `src/g1_assets/LICENSE`. XML и meshes не менялись.
 
@@ -105,17 +106,37 @@ python3 -m g1_demo
 | Одно окно (кадр + кнопки) | `python3 -m g1_demo --mode embedded` |
 | Offscreen PNG без дисплея | `python3 -m g1_demo --mode snapshot -o g1.png` |
 
-В native-режиме: **Space** Start/Pause, **R** Reset, **S** Save NPZ, **L** Replay, **.** шаг, **C** continuous, **T** steps, **1/2** zeros/hold, **B/N** задача `stand_balance` / `none`. Статус в панели: `nq`/`nv`/`nu`, `time`, policy, task, `reward`/`return`/`status`, путь журнала.
+В native-режиме: **Space** Start/Pause, **R** Reset, **S** Save NPZ, **L** Replay, **.** шаг, **C** continuous, **T** steps, **1/2/3** zeros/hold/mlp, **B/N** задача `stand_balance` / `none`. Статус в панели: `nq`/`nv`/`nu`, `time`, policy, task, `reward`/`return`/`status`, путь журнала и чекпоинта.
 
-После установки пакета: `g1-sim --steps 10`, `g1-episode --steps 20 --log run.npz`, `g1-demo --task stand_balance`.
+После установки пакета: `g1-sim --steps 10`, `g1-episode --steps 20 --log run.npz`, `g1-train --steps 500`, `g1-demo --task stand_balance`.
 
 Ожидаемые размеры скомпилированной сцены: `nq=36`, `nv=35`, `nu=29`. Свободное основание `floating_base_joint` в 29 актуаторов не входит.
 
 ### MVP: удержание стойки (`StandBalance`)
 
-Наблюдение и действие как в `TaskContract`. Награда за шаг: upright (ось Z pelvis) + нормированная высота − штраф угловой скорости основания. Конец эпизода — падение (`height` / `upright` ниже порога) или `max_steps`. В демо: выбрать `stand_balance`, Start — в статусе видны `reward`, `return`, `status` (`running` / `fallen` / `max_steps`). ROS, Warp и полный RL trainer не входят (следующий этап).
+Наблюдение и действие как в `TaskContract`. Награда за шаг: upright (ось Z pelvis) + нормированная высота − штраф угловой скорости основания. Конец эпизода — падение (`height` / `upright` ниже порога) или `max_steps`. В демо: выбрать `stand_balance`, Start — в статусе видны `reward`, `return`, `status` (`running` / `fallen` / `max_steps`).
 
-Критерий конца без задачи — только `max_steps`. Политика по умолчанию — open-loop нули `ctrl`; `--policy hold` держит `ctrl` после reset.
+Критерий конца без задачи — только `max_steps`. Политика по умолчанию — open-loop нули `ctrl`; `--policy hold` держит `ctrl` после reset; `--checkpoint` загружает MLP из `g1_train`.
+
+### Демо-обучение политики (`g1_train`)
+
+Короткий on-policy **REINFORCE** с value-baseline на CPU MuJoCo и numpy MLP (без torch/Warp/GPU). Это учебный trainer для ВКР: smoke-прогон и показ загрузки в демо, **не** заявка на SOTA / стабильную стойку.
+
+```bash
+# короткий train → чекпоинт
+python3 -m g1_train --steps 500 --out stand_balance_policy.npz
+
+# оценка чекпоинта (один эпизод, печать return)
+python3 -m g1_train --eval stand_balance_policy.npz --eval-steps 200
+
+# демо: headless прогон под политикой
+python3 -m g1_demo --mode eval --checkpoint stand_balance_policy.npz --task stand_balance --steps 200
+
+# демо с GUI и загруженной политикой
+python3 -m g1_demo --checkpoint stand_balance_policy.npz --task stand_balance
+```
+
+Эквивалент после установки: `g1-train --steps 500 -o stand_balance_policy.npz`.
 
 Краткий пример журнала и MVP-метрики:
 
@@ -145,4 +166,4 @@ print(stand.status, stand.episode_return, stand.steps)
 python3 -m pytest tests/ -q
 ```
 
-Тесты компилируют сцену, проверяют эпизод, NPZ round-trip, replay, контракт задачи и headless-часть `g1_demo` (контроллер + snapshot). GUI viewer в CI без дисплея не требуется.
+Тесты компилируют сцену, проверяют эпизод, NPZ round-trip, replay, контракт задачи, короткий `g1_train` smoke и headless-часть `g1_demo` (контроллер + snapshot + загрузка политики). GUI viewer в CI без дисплея не требуется.

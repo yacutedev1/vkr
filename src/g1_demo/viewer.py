@@ -22,7 +22,7 @@ G1 Visual Demo — mujoco.viewer (passive)
   .      Single step
   C      Continuous mode
   T      Steps mode
-  1/2    Policy zeros / hold
+  1/2/3  Policy zeros / hold / mlp
   B/N    Task stand_balance / none
   Q      Quit (close window)
 """
@@ -48,6 +48,10 @@ def _apply_command(ctrl: DemoController, msg: dict) -> None:
         ctrl.set_policy(msg.get("policy", ctrl.policy))
     elif cmd == "set_task":
         ctrl.set_task(msg.get("task", ctrl.task_name))
+    elif cmd == "load_checkpoint":
+        path = msg.get("path")
+        if path:
+            ctrl.load_checkpoint(path)
     elif cmd == "save":
         path = msg.get("path")
         if path:
@@ -69,16 +73,20 @@ def run_native_viewer(
     task: str = "none",
     steps_target: int = 100,
     panel: bool = True,
+    checkpoint_path: Path | str | None = None,
 ) -> int:
     """Запуск ``mujoco.viewer.launch_passive`` и опциональной панели dearpygui."""
+    init_policy = "zeros" if policy == "mlp" else policy
     ctrl = DemoController(
         log_path=log_path,
-        policy=policy,  # type: ignore[arg-type]
+        policy=init_policy,  # type: ignore[arg-type]
         mode=mode,  # type: ignore[arg-type]
         task=task,  # type: ignore[arg-type]
         steps_target=steps_target,
     )
     ctrl.load()
+    if checkpoint_path is not None:
+        ctrl.load_checkpoint(checkpoint_path)
     assert ctrl.model is not None and ctrl.data is not None
 
     print(_HELP.strip())
@@ -86,6 +94,7 @@ def run_native_viewer(
     print(
         f"nq={ctrl.model.nq} nv={ctrl.model.nv} nu={ctrl.model.nu} "
         f"policy={ctrl.policy} log={ctrl.log_path}"
+        + (f" ckpt={ctrl.checkpoint_path}" if ctrl.checkpoint_path else "")
     )
 
     cmd_q: Queue | None = None
@@ -132,6 +141,11 @@ def run_native_viewer(
             ctrl.set_policy("zeros")
         elif ch == "2":
             ctrl.set_policy("hold")
+        elif ch == "3":
+            if ctrl.mlp_policy is not None:
+                ctrl.set_policy("mlp")
+            else:
+                ctrl.message = "mlp: load checkpoint first"
         elif ch == "b":
             ctrl.set_task("stand_balance")
         elif ch == "n":

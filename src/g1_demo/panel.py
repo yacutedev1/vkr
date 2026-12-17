@@ -19,6 +19,7 @@ from g1_demo.controller import DemoController, DemoStatus
 
 
 def _status_lines(st: DemoStatus) -> str:
+    ckpt = st.checkpoint_path or "—"
     return (
         f"nq={st.nq}  nv={st.nv}  nu={st.nu}\n"
         f"time={st.time:.4f}  steps={st.steps_done}"
@@ -28,6 +29,7 @@ def _status_lines(st: DemoStatus) -> str:
         f"reward={st.last_reward:.4f}  return={st.episode_return:.4f}\n"
         f"upright={st.upright:.3f}  height={st.height:.3f}\n"
         f"log={st.log_path}\n"
+        f"ckpt={ckpt}\n"
         f"{st.message}"
     )
 
@@ -111,6 +113,20 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
                 label="hold",
                 callback=lambda: put("set_policy", policy="hold"),
             )
+            dpg.add_button(
+                label="mlp",
+                callback=lambda: put("set_policy", policy="mlp"),
+            )
+        dpg.add_input_text(
+            label="checkpoint",
+            default_value="stand_balance_policy.npz",
+            tag="ckpt_path",
+            width=220,
+        )
+        dpg.add_button(
+            label="Load checkpoint",
+            callback=lambda: put("load_checkpoint", path=dpg.get_value("ckpt_path")),
+        )
         dpg.add_separator()
         dpg.add_text("RunLog")
         dpg.add_input_text(
@@ -149,6 +165,7 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
             height=0.0,
             log_path="demo_run.npz",
             scene_path="",
+            checkpoint_path="",
             message="",
         )), tag="status_text")
         dpg.add_separator()
@@ -177,18 +194,22 @@ def run_embedded_app(
     steps_target: int = 100,
     width: int = 960,
     height: int = 720,
+    checkpoint_path: Path | str | None = None,
 ) -> int:
     """Одно окно dearpygui: live-кадр MuJoCo + кнопки (без native viewer)."""
     import dearpygui.dearpygui as dpg
 
+    init_policy = "zeros" if policy == "mlp" else policy
     ctrl = DemoController(
         log_path=log_path,
-        policy=policy,  # type: ignore[arg-type]
+        policy=init_policy,  # type: ignore[arg-type]
         mode=mode,  # type: ignore[arg-type]
         task=task,  # type: ignore[arg-type]
         steps_target=steps_target,
     )
     ctrl.load()
+    if checkpoint_path is not None:
+        ctrl.load_checkpoint(checkpoint_path)
     assert ctrl.model is not None and ctrl.data is not None
 
     off_h = int(getattr(ctrl.model.vis.global_, "offheight", 480) or 480)
