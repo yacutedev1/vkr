@@ -81,6 +81,12 @@ def _status_lines(st: DemoStatus) -> str:
         "— наблюдение —",
         st.obs_preview or "—",
         "",
+        "— камеры / сенсоры —",
+        f"превью={st.preview_camera}"
+        f"{' пауза' if st.preview_paused else ''}",
+        f"доступны: {st.camera_list or '—'}",
+        st.sensors_text or "—",
+        "",
         "— политика до/после —",
         st.policy_compare or "ещё не сравнивали",
         "",
@@ -136,7 +142,7 @@ def _add_common_controls(dpg: Any, put: Any, *, embedded: bool = False) -> None:
         dpg.add_button(label="2×", callback=lambda: put("set_sim_speed", speed=2.0))
 
     dpg.add_separator()
-    dpg.add_text("Камера")
+    dpg.add_text("Камера вида (viewer / free)")
     with dpg.group(horizontal=True):
         dpg.add_button(
             label="По умолч.",
@@ -145,6 +151,40 @@ def _add_common_controls(dpg: Any, put: Any, *, embedded: bool = False) -> None:
         dpg.add_button(label="Спереди", callback=lambda: put("set_camera", preset="front"))
         dpg.add_button(label="Сбоку", callback=lambda: put("set_camera", preset="side"))
         dpg.add_button(label="Сверху", callback=lambda: put("set_camera", preset="top"))
+
+    dpg.add_separator()
+    dpg.add_text("Превью sim-камеры (не USB)")
+    with dpg.group(horizontal=True):
+        dpg.add_button(
+            label="Борт вперёд",
+            callback=lambda: put("set_preview_camera", name="onboard_front"),
+        )
+        dpg.add_button(
+            label="Борт вниз",
+            callback=lambda: put("set_preview_camera", name="onboard_down"),
+        )
+        dpg.add_button(
+            label="Обзор сцены",
+            callback=lambda: put("set_preview_camera", name="scene_overview"),
+        )
+    with dpg.group(horizontal=True):
+        dpg.add_button(
+            label="Free/пресет",
+            callback=lambda: put("set_preview_camera", name="free"),
+        )
+        dpg.add_button(label="Обновить кадр", callback=lambda: put("refresh_preview"))
+        dpg.add_button(
+            label="Пауза превью",
+            callback=lambda: put("set_preview_paused", paused=True),
+        )
+        dpg.add_button(
+            label="Превью ВКЛ",
+            callback=lambda: put("set_preview_paused", paused=False),
+        )
+    dpg.add_text(
+        "Картинка — рендер MuJoCo с бортовой/обзорной камеры сцены. "
+        "USB-вебкамера не подключена (для twin важнее sim)."
+    )
 
     dpg.add_separator()
     dpg.add_text("Режим прогона")
@@ -447,10 +487,16 @@ def _add_common_controls(dpg: Any, put: Any, *, embedded: bool = False) -> None:
 
 
 def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
-    """Отдельный процесс: кнопки → cmd_q, статус ← status_q."""
+    """Отдельный процесс: кнопки → cmd_q, статус ← status_q (+ превью кадра)."""
     import dearpygui.dearpygui as dpg
 
-    latest = {"text": "ожидание viewer…", "group": "left_leg"}
+    prev_w, prev_h = 320, 240
+    latest = {
+        "text": "ожидание viewer…",
+        "group": "left_leg",
+        "sensors": "сенсоры: ожидание…",
+    }
+    texture_data = np.zeros((prev_h, prev_w, 4), dtype=np.float32)
 
     def put(cmd: str, **payload: Any) -> None:
         cmd_q.put({"cmd": cmd, **payload})
@@ -462,19 +508,48 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
                 if isinstance(st, DemoStatus):
                     latest["text"] = _status_lines(st)
                     latest["group"] = st.joint_group
-                elif isinstance(st, dict) and "text" in st:
-                    latest["text"] = str(st["text"])
+                    latest["sensors"] = st.sensors_text or latest["sensors"]
+                elif isinstance(st, dict):
+                    if "text" in st:
+                        latest["text"] = str(st["text"])
+                    if st.get("cmd") == "preview_frame":
+                        rgb = st.get("rgb")
+                        if rgb is not None:
+                            arr = np.asarray(rgb, dtype=np.float32)
+                            if arr.ndim == 3 and arr.shape[2] >= 3:
+                                h = min(prev_h, arr.shape[0])
+                                w = min(prev_w, arr.shape[1])
+                                texture_data[:h, :w, :3] = arr[:h, :w, :3] / 255.0
+                                texture_data[..., 3] = 1.0
+                                if dpg.does_item_exist("preview_tex"):
+                                    dpg.set_value("preview_tex", texture_data)
         except Exception:
             pass
         if dpg.does_item_exist("status_text"):
             dpg.set_value("status_text", latest["text"])
+        if dpg.does_item_exist("sensors_text"):
+            dpg.set_value("sensors_text", latest["sensors"])
 
     dpg.create_context()
     _bind_cyrillic_font(dpg)
-    dpg.create_viewport(title="Управление демо G1", width=460, height=900)
-    with dpg.window(label="G1 29 DOF", tag="root", width=440, height=880):
-        with dpg.child_window(width=420, height=860):
+    with dpg.texture_registry():
+        dpg.add_raw_texture(
+            prev_w,
+            prev_h,
+            texture_data,
+            format=dpg.mvFormat_Float_rgba,
+            tag="preview_tex",
+        )
+    dpg.create_viewport(title="Управление демо G1", width=480, height=980)
+    with dpg.window(label="G1 29 DOF", tag="root", width=460, height=960):
+        with dpg.child_window(width=440, height=940):
+            dpg.add_text("Превью sim-камеры")
+            dpg.add_image("preview_tex")
+            dpg.add_separator()
             _add_common_controls(dpg, put, embedded=False)
+            dpg.add_separator()
+            dpg.add_text("Данные сенсоров")
+            dpg.add_text("сенсоры: ожидание…", tag="sensors_text", wrap=420)
             dpg.add_separator()
             dpg.add_text(
                 "Клавиши viewer: Пробел Старт/Пауза | R Перезапуск | S Сохранить | "
@@ -529,6 +604,8 @@ def run_embedded_app(
     apply_camera_preset(cam, ctrl.camera_preset)
 
     texture_data = np.zeros((img_h, img_w, 4), dtype=np.float32)
+    prev_w, prev_h = 320, 240
+    preview_tex = np.zeros((prev_h, prev_w, 4), dtype=np.float32)
 
     def sync_texture() -> None:
         assert ctrl.data is not None
@@ -538,11 +615,21 @@ def run_embedded_app(
         texture_data[..., 3] = 1.0
         if dpg.does_item_exist("scene_tex"):
             dpg.set_value("scene_tex", texture_data)
+        if not ctrl.preview_paused:
+            prev = ctrl.refresh_camera_preview(width=prev_w, height=prev_h)
+            if prev is not None and dpg.does_item_exist("preview_tex"):
+                h = min(prev_h, prev.shape[0])
+                w = min(prev_w, prev.shape[1])
+                preview_tex[:h, :w, :3] = prev[:h, :w, :3].astype(np.float32) / 255.0
+                preview_tex[..., 3] = 1.0
+                dpg.set_value("preview_tex", preview_tex)
 
     def refresh_labels() -> None:
         st = ctrl.status()
         if dpg.does_item_exist("status_text"):
             dpg.set_value("status_text", _status_lines(st))
+        if dpg.does_item_exist("sensors_text"):
+            dpg.set_value("sensors_text", st.sensors_text or "—")
 
     def dispatch(cmd: str, **payload: Any) -> None:
         nonlocal renderer
@@ -614,6 +701,12 @@ def run_embedded_app(
             preset = payload.get("preset", "default")
             ctrl.set_camera_preset(preset)
             apply_camera_preset(cam, preset)
+        elif cmd == "set_preview_camera":
+            ctrl.set_preview_camera(str(payload.get("name", "onboard_front")))
+        elif cmd == "set_preview_paused":
+            ctrl.set_preview_paused(bool(payload.get("paused", False)))
+        elif cmd == "refresh_preview":
+            ctrl.refresh_camera_preview()
         elif cmd == "set_joint_group":
             ctrl.set_joint_group(str(payload.get("group", "left_leg")))
         elif cmd == "set_joint_slider":
@@ -686,6 +779,13 @@ def run_embedded_app(
             format=dpg.mvFormat_Float_rgba,
             tag="scene_tex",
         )
+        dpg.add_raw_texture(
+            prev_w,
+            prev_h,
+            preview_tex,
+            format=dpg.mvFormat_Float_rgba,
+            tag="preview_tex",
+        )
 
     drag_state = {"down": False}
 
@@ -741,13 +841,19 @@ def run_embedded_app(
             refresh_labels()
             sync_texture()
 
-    dpg.create_viewport(title="Визуальное демо G1", width=img_w + 420, height=max(img_h + 40, 900))
+    dpg.create_viewport(title="Визуальное демо G1", width=img_w + 420, height=max(img_h + 40, 980))
     with dpg.window(label="Визуальное демо G1", tag="root"):
         with dpg.group(horizontal=True):
-            dpg.add_image("scene_tex", tag="scene_image")
-            with dpg.child_window(width=400, height=max(img_h, 860)):
+            with dpg.group():
+                dpg.add_image("scene_tex", tag="scene_image")
+                dpg.add_text("Превью sim-камеры (бортовая / обзор)")
+                dpg.add_image("preview_tex", tag="preview_image")
+            with dpg.child_window(width=400, height=max(img_h, 920)):
                 dpg.add_text("Демо G1 29 DOF")
                 _add_common_controls(dpg, dispatch, embedded=True)
+                dpg.add_separator()
+                dpg.add_text("Данные сенсоров")
+                dpg.add_text("—", tag="sensors_text", wrap=380)
 
     with dpg.handler_registry():
         dpg.add_mouse_click_handler(callback=lambda: on_scene_mouse_down())

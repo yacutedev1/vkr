@@ -217,10 +217,15 @@ def compose_scene_xml(
     *,
     base_scene: Path | str | None = None,
     include_goal_marker: bool = True,
+    include_sim_cameras: bool = True,
 ) -> str:
-    """Вставить props (+ waypoint marker) в ``</worldbody>`` базовой сцены."""
+    """Вставить props (+ waypoint + sim-камеры) в базовую сцену."""
+    from g1_demo.sim_cameras import inject_sim_cameras
+
     scene_path = Path(base_scene) if base_scene is not None else SCENE_XML
     xml = scene_path.read_text(encoding="utf-8")
+    if include_sim_cameras:
+        xml = inject_sim_cameras(xml)
     marker = "</worldbody>"
     if marker not in xml:
         raise ValueError(f"no </worldbody> in {scene_path}")

@@ -32,6 +32,12 @@ from g1_demo.props import (
     yaw_deg_from_quat_wxyz,
     yaw_quat_wxyz,
 )
+from g1_demo.sim_cameras import (
+    CAMERA_LABELS_RU,
+    ONBOARD_FRONT,
+    list_model_cameras,
+    render_sim_camera,
+)
 from g1_demo.video import render_frame, write_episode_video
 from g1_demo.stand_assist import StandAssist
 from g1_sim.episode import reset_episode
@@ -147,6 +153,10 @@ class DemoStatus:
     drag_mode: bool = False
     log_preview: str = ""
     last_log_path: str = ""
+    preview_camera: str = "onboard_front"
+    preview_paused: bool = False
+    sensors_text: str = ""
+    camera_list: str = ""
 
 
 class DemoController:
@@ -223,6 +233,10 @@ class DemoController:
         self._log_lines: list[str] = []
         self.last_log_path = ""
         self._clipboard_text = ""
+        self.preview_camera: str = ONBOARD_FRONT
+        self.preview_paused = False
+        self._preview_renderer: mujoco.Renderer | None = None
+        self.last_preview_rgb: np.ndarray | None = None
 
     def _ensure_task(self) -> None:
         if self.model is None or self.contract is None:
@@ -285,8 +299,12 @@ class DemoController:
             self.goto_assist.capture_pose(self.data)
             self.goto_assist.set_goal(*self.goal_xy)
         self.sync_goal_marker()
+        self._preview_renderer = None
+        cams = list_model_cameras(self.model)
+        if self.preview_camera not in cams and cams:
+            self.preview_camera = cams[0]
         n = len(self.props_layout.props)
-        self._push_log(f"loaded {self.scene_path.name} (props={n})")
+        self._push_log(f"loaded {self.scene_path.name} (props={n} cams={cams})")
         self.message = f"loaded {self.scene_path.name} (props={n})"
         return self.status()
 
@@ -394,6 +412,102 @@ class DemoController:
         self.camera_preset = preset
         self.message = f"camera={preset}"
         return self.status()
+
+    def available_preview_cameras(self) -> list[str]:
+        if self.model is None:
+            return []
+        names = list_model_cameras(self.model)
+        return names + ["free"]
+
+    def set_preview_camera(self, name: str) -> DemoStatus:
+        """Выбор sim-камеры для превью (не USB)."""
+        allowed = self.available_preview_cameras()
+        if name not in allowed:
+            self.message = f"нет камеры {name!r}; доступны: {', '.join(allowed) or '—'}"
+            return self.status()
+        self.preview_camera = name
+        label = CAMERA_LABELS_RU.get(name, name)
+        self.message = f"превью камеры: {label}"
+        self._push_log(self.message)
+        if not self.preview_paused:
+            self.refresh_camera_preview()
+        return self.status()
+
+    def set_preview_paused(self, paused: bool) -> DemoStatus:
+        self.preview_paused = bool(paused)
+        self.message = "превью на паузе" if self.preview_paused else "превью обновляется"
+        return self.status()
+
+    def refresh_camera_preview(
+        self,
+        *,
+        width: int = 320,
+        height: int = 240,
+    ) -> np.ndarray | None:
+        """Снять кадр с текущей sim-камеры → ``last_preview_rgb``."""
+        if self.model is None or self.data is None:
+            return None
+        mujoco.mj_forward(self.model, self.data)
+        free_cam = None
+        if self.preview_camera == "free":
+            free_cam = mujoco.MjvCamera()
+            mujoco.mjv_defaultCamera(free_cam)
+            from g1_demo.camera import apply_camera_preset
+
+            apply_camera_preset(free_cam, self.camera_preset)
+        try:
+            rgb, self._preview_renderer = render_sim_camera(
+                self.model,
+                self.data,
+                self.preview_camera,
+                width=width,
+                height=height,
+                free_cam=free_cam,
+                renderer=self._preview_renderer,
+            )
+        except ValueError as exc:
+            self.message = str(exc)
+            return None
+        self.last_preview_rgb = rgb
+        return rgb
+
+    def sensors_panel_text(self) -> str:
+        """Текстовая панель сенсоров: IMU, лучи, суставы, frame_pos."""
+        if self.model is None or self.data is None or self.contract is None:
+            return "сенсоры: сцена не загружена"
+        obs = self.contract.observe(self.data)
+        lines = [
+            "Источник: симуляция MuJoCo (не USB-вебкамера).",
+            f"камера превью: {CAMERA_LABELS_RU.get(self.preview_camera, self.preview_camera)}"
+            f"{' [пауза]' if self.preview_paused else ''}",
+            "",
+            "— IMU (primary) —",
+            f"quat={np.array2string(obs.imu_quat, precision=3)}",
+            f"gyro={np.array2string(obs.imu_gyro, precision=3)}",
+            f"acc ={np.array2string(obs.imu_acc, precision=3)}",
+            "",
+            "— raycast / height samples —",
+            f"rays={np.array2string(obs.height_samples, precision=3)}",
+            "",
+            "— суставы (первые 6 q / dq) —",
+            f"q ={np.array2string(obs.joint_qpos[:6], precision=3)}",
+            f"dq={np.array2string(obs.joint_qvel[:6], precision=3)}",
+        ]
+        # frame_pos / frame_vel если есть в модели
+        for sname in ("frame_pos", "frame_vel", "secondary_imu_gyro"):
+            sid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SENSOR, sname)
+            if sid < 0:
+                continue
+            adr = int(self.model.sensor_adr[sid])
+            dim = int(self.model.sensor_dim[sid])
+            val = np.array(self.data.sensordata[adr : adr + dim], dtype=float)
+            lines.append(f"{sname}={np.array2string(val, precision=3)}")
+        lines.append("")
+        lines.append(
+            f"obs_dim={self.contract.observation_dim}  "
+            f"nsensor={self.model.nsensor}  ncam={self.model.ncam}"
+        )
+        return "\n".join(lines)
 
     def set_joint_group(self, group: str) -> DemoStatus:
         if group not in JOINT_GROUPS:
@@ -1326,6 +1440,16 @@ class DemoController:
             drag_mode=bool(self.drag_mode),
             log_preview="\n".join(self._log_lines[-12:]) if self._log_lines else "",
             last_log_path=str(self.last_log_path),
+            preview_camera=str(self.preview_camera),
+            preview_paused=bool(self.preview_paused),
+            sensors_text=self.sensors_panel_text() if loaded else "",
+            camera_list=(
+                ", ".join(
+                    CAMERA_LABELS_RU.get(n, n) for n in self.available_preview_cameras()
+                )
+                if loaded
+                else ""
+            ),
         )
 
     def run_eval(self, max_steps: int | None = None) -> DemoStatus:

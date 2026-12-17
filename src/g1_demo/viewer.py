@@ -101,6 +101,12 @@ def _apply_command(ctrl: DemoController, msg: dict, cam: object | None = None) -
         ctrl.set_camera_preset(preset)
         if cam is not None:
             apply_camera_preset(cam, preset)
+    elif cmd == "set_preview_camera":
+        ctrl.set_preview_camera(str(msg.get("name", "onboard_front")))
+    elif cmd == "set_preview_paused":
+        ctrl.set_preview_paused(bool(msg.get("paused", False)))
+    elif cmd == "refresh_preview":
+        ctrl.refresh_camera_preview()
     elif cmd == "set_joint_group":
         ctrl.set_joint_group(str(msg.get("group", "left_leg")))
     elif cmd == "set_joint_slider":
@@ -296,6 +302,7 @@ def run_native_viewer(
             apply_camera_preset(handle.cam, ctrl.camera_preset)
             if status_q is not None:
                 status_q.put(ctrl.status())
+            preview_tick = 0
             while handle.is_running():
                 if cmd_q is not None:
                     try:
@@ -327,9 +334,17 @@ def run_native_viewer(
                 # Native mocap-drag → layout (позы объектов на сцене).
                 ctrl.sync_props_from_mocap()
                 handle.sync()
+                preview_tick += 1
                 if status_q is not None:
                     try:
-                        status_q.put_nowait(ctrl.status())
+                        if preview_tick % 5 == 0:
+                            status_q.put_nowait(ctrl.status())
+                        if not ctrl.preview_paused and preview_tick % 3 == 0:
+                            rgb = ctrl.refresh_camera_preview(width=320, height=240)
+                            if rgb is not None:
+                                status_q.put_nowait(
+                                    {"cmd": "preview_frame", "rgb": rgb}
+                                )
                     except Exception:
                         pass
                 time.sleep(0.001)
