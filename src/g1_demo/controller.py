@@ -13,6 +13,10 @@ import mujoco
 import numpy as np
 
 from g1_assets import SCENE_XML
+from datetime import datetime, timezone
+import shutil
+import subprocess
+
 from g1_demo.camera import CAMERA_PRESETS, CameraPreset
 from g1_demo.props import (
     Prop,
@@ -23,6 +27,7 @@ from g1_demo.props import (
     load_scene_with_props,
     save_layout,
 )
+from g1_demo.stand_assist import StandAssist
 from g1_sim.episode import reset_episode
 from g1_sim.sim import step
 from g1_task import AvoidObstacles, StandBalance, TaskContract
@@ -38,7 +43,7 @@ from g1_twin import (
     save_run,
 )
 
-PolicyName = Literal["zeros", "hold", "mlp", "manual"]
+PolicyName = Literal["zeros", "hold", "mlp", "manual", "stand"]
 RunMode = Literal["continuous", "steps"]
 TaskName = Literal["none", "stand_balance", "avoid_obstacles"]
 EpisodeUIStatus = Literal[
@@ -51,6 +56,35 @@ JOINT_GROUPS: dict[str, tuple[int, int]] = {
     "left_arm": (15, 22),
     "right_arm": (22, 29),
 }
+
+
+def _copy_to_clipboard(text: str) -> bool:
+    """Best-effort clipboard: xclip/xsel/pbcopy или tkinter."""
+    payload = text.encode("utf-8")
+    for cmd in (
+        ["xclip", "-selection", "clipboard"],
+        ["xsel", "--clipboard", "--input"],
+        ["pbcopy"],
+    ):
+        if shutil.which(cmd[0]) is None:
+            continue
+        try:
+            subprocess.run(cmd, input=payload, check=True, timeout=2)
+            return True
+        except Exception:
+            continue
+    try:
+        import tkinter as tk
+
+        root = tk.Tk()
+        root.withdraw()
+        root.clipboard_clear()
+        root.clipboard_append(text)
+        root.update()
+        root.destroy()
+        return True
+    except Exception:
+        return False
 
 
 @dataclass(frozen=True)
@@ -104,6 +138,9 @@ class DemoStatus:
     goal_progress: float = 0.0
     in_contact_props: bool = False
     avoid_summary: str = ""
+    drag_mode: bool = False
+    log_preview: str = ""
+    last_log_path: str = ""
 
 
 class DemoController:
@@ -173,6 +210,12 @@ class DemoController:
         self.policy_compare = ""
         self.last_experiment_dir = ""
         self.last_experiment_summary = ""
+        self.stand_assist: StandAssist | None = None
+        self.drag_mode = False
+        self.props_frozen = False
+        self._log_lines: list[str] = []
+        self.last_log_path = ""
+        self._clipboard_text = ""
 
     def _ensure_task(self) -> None:
         if self.model is None or self.contract is None:
@@ -180,6 +223,10 @@ class DemoController:
             return
         if self.task_name == "stand_balance":
             self.stand_task = StandBalance(self.model, contract=self.contract)
+            if self.stand_assist is None and self.model is not None:
+                self.stand_assist = StandAssist(self.model)
+                if self.data is not None:
+                    self.stand_assist.capture_pose(self.data)
         elif self.task_name == "avoid_obstacles":
             self.stand_task = AvoidObstacles(
                 self.model,
@@ -219,13 +266,23 @@ class DemoController:
             self.props_layout, base_scene=self.scene_path
         )
         self.contract = TaskContract(self.model)
+        self.stand_assist = StandAssist(self.model)
         self._ensure_task()
         self.props_dirty = False
         self.viewer_reload_requested = True
         self.reset()
+        if self.stand_assist is not None and self.data is not None:
+            self.stand_assist.capture_pose(self.data)
         n = len(self.props_layout.props)
+        self._push_log(f"loaded {self.scene_path.name} (props={n})")
         self.message = f"loaded {self.scene_path.name} (props={n})"
         return self.status()
+
+    def _push_log(self, line: str) -> None:
+        ts = datetime.now(timezone.utc).strftime("%H:%M:%S")
+        self._log_lines.append(f"[{ts}] {line}")
+        if len(self._log_lines) > 200:
+            self._log_lines = self._log_lines[-200:]
 
     def reset(self) -> DemoStatus:
         """Сброс состояния и буфера журнала (синоним полного перезапуска симуляции)."""
@@ -263,21 +320,31 @@ class DemoController:
             self.stand_task.refresh_prop_geoms()
             self.stand_task.set_goal(*self.goal_xy)
             self.stand_task.on_reset(self.data)
+        if self.stand_assist is not None:
+            self.stand_assist.capture_pose(self.data)
+            if self.policy != "stand":
+                self.stand_assist.clear_xfrc(self.data)
         self._sync_metrics_from_data()
         self.message = "restarted"
+        self._push_log("restarted")
         return self.status()
 
     def set_policy(self, policy: PolicyName) -> DemoStatus:
-        if policy not in ("zeros", "hold", "mlp", "manual"):
+        if policy not in ("zeros", "hold", "mlp", "manual", "stand"):
             raise ValueError(f"unknown policy {policy!r}")
         if policy == "mlp" and self.mlp_policy is None:
             raise ValueError("mlp policy requires load_checkpoint() first")
+        if self.data is not None and self.stand_assist is not None and policy != "stand":
+            self.stand_assist.clear_xfrc(self.data)
         self.policy = policy
         if self.data is not None:
             self._hold_ctrl = np.array(self.data.ctrl, dtype=float, copy=True)
             if policy == "manual":
                 self.joint_targets = np.array(self.data.ctrl, dtype=float, copy=True)
+            if policy == "stand" and self.stand_assist is not None:
+                self.stand_assist.capture_pose(self.data)
         self.message = f"policy={policy}"
+        self._push_log(self.message)
         return self.status()
 
     def set_seed(self, seed: int) -> DemoStatus:
@@ -356,6 +423,39 @@ class DemoController:
             raise ValueError(f"unknown task {task!r}")
         self.task_name = task
         self._ensure_task()
+        if task == "stand_balance":
+            # Сброс позы + попытка MLP, иначе демо-assist (иначе zeros → падение ~500 шагов).
+            self.restart()
+            loaded = False
+            for candidate in (
+                self.checkpoint_path,
+                Path("stand_balance_policy.npz"),
+            ):
+                if candidate and Path(candidate).is_file():
+                    try:
+                        self.load_checkpoint(candidate)
+                        loaded = True
+                        break
+                    except Exception as exc:  # noqa: BLE001 — UI toast
+                        self._push_log(f"чекпоинт не загружен: {exc}")
+            if not loaded:
+                if self.stand_assist is None and self.model is not None:
+                    self.stand_assist = StandAssist(self.model)
+                if self.stand_assist is not None and self.data is not None:
+                    self.stand_assist.capture_pose(self.data)
+                self.policy = "stand"
+                self.message = (
+                    "задача=стойка; политика=stand (PD+assist). "
+                    "Без MLP zeros/hold роняют робота — загрузите чекпоинт при наличии."
+                )
+            else:
+                self.message = (
+                    f"задача=стойка; политика=mlp ({Path(self.checkpoint_path).name})"
+                )
+            self._sync_metrics_from_data()
+            self._push_log(self.message)
+            return self.status()
+
         self._sync_metrics_from_data()
         if task == "avoid_obstacles":
             self.message = (
@@ -364,6 +464,7 @@ class DemoController:
             )
         else:
             self.message = f"task={task}"
+        self._push_log(self.message)
         return self.status()
 
     def set_goal(self, x: float, y: float) -> DemoStatus:
@@ -455,6 +556,53 @@ class DemoController:
         self.message = f"изменён {updated.id} (нужно «Применить к физике»)"
         return self.status()
 
+    def nudge_prop(
+        self,
+        dx: float = 0.0,
+        dy: float = 0.0,
+        dz: float = 0.0,
+        *,
+        apply: bool = False,
+    ) -> DemoStatus:
+        """Сдвиг выбранного props (кнопки/drag). ``apply=True`` — сразу в физику."""
+        prop = self.props_layout.get(self.selected_prop_id)
+        if prop is None:
+            self.message = "объект не выбран — сначала Выбрать / добавить"
+            return self.status()
+        st = self.update_selected_prop(
+            x=prop.pos[0] + float(dx),
+            y=prop.pos[1] + float(dy),
+            z=prop.pos[2] + float(dz),
+        )
+        if apply:
+            return self.apply_props()
+        return st
+
+    def set_drag_mode(self, enabled: bool) -> DemoStatus:
+        self.drag_mode = bool(enabled)
+        self.props_frozen = self.drag_mode
+        if self.drag_mode:
+            self.pause()
+            self.message = (
+                "режим сдвига: стрелки в панели или drag в embedded; "
+                "затем «Применить к физике»"
+            )
+        else:
+            self.message = "режим сдвига выключен"
+        self._push_log(self.message)
+        return self.status()
+
+    def place_prop_xy(self, x: float, y: float, *, apply: bool = False) -> DemoStatus:
+        """Поставить выбранный объект в (x,y), z без изменения (клик/drag по полу)."""
+        prop = self.props_layout.get(self.selected_prop_id)
+        if prop is None:
+            self.message = "объект не выбран"
+            return self.status()
+        st = self.update_selected_prop(x=float(x), y=float(y), z=prop.pos[2])
+        if apply:
+            return self.apply_props()
+        return st
+
     def apply_props(self) -> DemoStatus:
         """Пересобрать MjModel с props (физика/коллизии). Viewer нужно relaunch."""
         st = self.load(self.scene_path)
@@ -535,11 +683,19 @@ class DemoController:
             return np.asarray(self._hold_ctrl, dtype=float)
         if self.policy == "manual":
             return np.asarray(self.joint_targets, dtype=float)
+        if self.policy == "stand":
+            if self.stand_assist is None or self.data is None:
+                return np.zeros(self.model.nu, dtype=float)
+            return self.stand_assist.apply(self.data)
+        if self.data is not None and self.stand_assist is not None:
+            self.stand_assist.clear_xfrc(self.data)
         return np.zeros(self.model.nu, dtype=float)
 
     def tick(self) -> bool:
         """Один шаг физики, если сессия running. Возвращает True, если шаг сделан."""
         if not self.running or self.model is None or self.data is None:
+            return False
+        if self.props_frozen:
             return False
         if self.mode == "steps" and self.steps_done >= self.steps_target:
             self.running = False
@@ -582,7 +738,8 @@ class DemoController:
             if self.stand_task.fallen(self.data):
                 self.running = False
                 self.episode_status = "fallen"
-                self.message = "fallen"
+                self.message = "ПАДЕНИЕ — нажмите Перезапуск"
+                self._push_log(self.message)
                 return True
 
         if self.mode == "steps" and self.steps_done >= self.steps_target:
@@ -762,6 +919,49 @@ class DemoController:
             return ""
         return format_text_report(self.last_compare_report)
 
+    def log_text(self) -> str:
+        st = self.status()
+        header = [
+            "=== g1_demo лог ===",
+            f"scene={st.scene_path}",
+            f"task={st.task} policy={st.policy} status={st.episode_status}",
+            f"steps={st.steps_done} return={st.episode_return:.4f}",
+            f"props={st.props_summary}",
+            f"experiment_dir={st.experiment_dir or '—'}",
+            f"message={st.message}",
+            "--- история ---",
+        ]
+        body = self._log_lines[-80:] if self._log_lines else ["(пусто)"]
+        if st.experiment_summary:
+            body = body + ["--- эксперимент ---", st.experiment_summary]
+        if st.avoid_summary:
+            body = body + ["--- обход ---", st.avoid_summary]
+        return "\n".join(header + body)
+
+    def save_log(self, path: Path | str | None = None) -> DemoStatus:
+        out = Path(path) if path is not None else Path("demo_ui_log.txt")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        text = self.log_text()
+        out.write_text(text + "\n", encoding="utf-8")
+        self.last_log_path = str(out)
+        self._clipboard_text = text
+        self.message = f"лог сохранён → {out}"
+        self._push_log(self.message)
+        return self.status()
+
+    def copy_log(self) -> DemoStatus:
+        """Скопировать лог в буфер обмена (best-effort) и в ``_clipboard_text``."""
+        text = self.log_text()
+        self._clipboard_text = text
+        ok = _copy_to_clipboard(text)
+        self.message = (
+            "лог скопирован в буфер обмена"
+            if ok
+            else "лог подготовлен (буфер недоступен — см. «Сохранить лог»)"
+        )
+        self._push_log(self.message)
+        return self.status()
+
     def contract_summary_text(self) -> str:
         if self.model is None or self.contract is None:
             return "контракт: сцена не загружена"
@@ -912,6 +1112,9 @@ class DemoController:
                 if self.task_name == "avoid_obstacles"
                 else ""
             ),
+            drag_mode=bool(self.drag_mode),
+            log_preview="\n".join(self._log_lines[-12:]) if self._log_lines else "",
+            last_log_path=str(self.last_log_path),
         )
 
     def run_eval(self, max_steps: int | None = None) -> DemoStatus:
