@@ -66,11 +66,20 @@ jobs:
           "@ | Set-Content -Encoding ASCII "dist\Launch_G1_Demo.bat"
         shell: pwsh
 
-      - name: Smoke test (headless snapshot)
+      # GHA windows-latest has no usable OpenGL/WGL, so --mode snapshot fails
+      # (gladLoadGL). Use physics-only --mode eval as the smoke check instead.
+      - name: Smoke test (headless eval, no OpenGL)
         run: |
-          & "dist\g1_demo\g1_demo.exe" --mode snapshot -o dist\smoke.png
-          if (-not (Test-Path "dist\smoke.png")) {
-            throw "Smoke snapshot missing: dist\smoke.png"
+          $exe = "dist\g1_demo\g1_demo.exe"
+          $scene = Get-ChildItem -Path "dist\g1_demo\_internal" -Recurse -Filter "scene_29dof.xml" -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if (-not $scene) {
+            throw "Bundled scene_29dof.xml missing under dist\g1_demo\_internal"
+          }
+          Write-Host "Found scene: $($scene.FullName)"
+          & $exe --mode eval --steps 5 --task none
+          if ($LASTEXITCODE -ne 0) {
+            throw "Smoke eval failed with exit code $LASTEXITCODE"
           }
         shell: pwsh
 
