@@ -92,12 +92,12 @@ def test_box_blocks_robot_motion():
     assert data.ncon >= 1
 
 
-def test_avoid_obstacles_task_stub():
+def test_avoid_obstacles_task_selectable():
     ctrl = DemoController(task="avoid_obstacles")
     ctrl.add_prop("sphere")
     ctrl.apply_props()
     st = ctrl.set_task("avoid_obstacles")
     assert st.task == "avoid_obstacles"
-    assert "обхода" in st.message or "avoid" in st.message
+    assert "обход" in st.message or "goal=" in st.message
     ctrl.start()
     assert ctrl.tick()

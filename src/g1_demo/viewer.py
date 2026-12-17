@@ -53,6 +53,8 @@ def _apply_command(ctrl: DemoController, msg: dict, cam: object | None = None) -
         ctrl.set_policy(msg.get("policy", ctrl.policy))
     elif cmd == "set_task":
         ctrl.set_task(msg.get("task", ctrl.task_name))
+    elif cmd == "set_goal":
+        ctrl.set_goal(float(msg.get("x", 2.0)), float(msg.get("y", 0.0)))
     elif cmd == "load_checkpoint":
         path = msg.get("path")
         if path:

@@ -6,12 +6,20 @@
 
 from .checkpoint import load_checkpoint, save_checkpoint
 from .policy import MlpPolicy, policy_action_fn
-from .reinforce import TrainConfig, TrainResult, train_stand_balance
+from .reinforce import (
+    TrainConfig,
+    TrainResult,
+    eval_avoid_obstacles,
+    eval_stand_balance,
+    train_stand_balance,
+)
 
 __all__ = [
     "MlpPolicy",
     "TrainConfig",
     "TrainResult",
+    "eval_avoid_obstacles",
+    "eval_stand_balance",
     "load_checkpoint",
     "policy_action_fn",
     "save_checkpoint",
