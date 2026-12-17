@@ -100,6 +100,8 @@ $LaunchBat = Join-Path $RepoRoot "dist\Launch_G1_Demo.bat"
 @"
 @echo off
 rem Double-click shortcut for the standalone G1 demo (no Python required).
+rem IMPORTANT: Extract the zip first. Do NOT run from inside the .zip in Explorer.
+rem Важно: сначала распакуйте архив. Не запускайте exe изнутри .zip в проводнике.
 cd /d "%~dp0g1_demo"
 start "" "g1_demo.exe" %*
 "@ | Set-Content -Encoding ASCII $LaunchBat
@@ -114,3 +116,4 @@ Write-Host "  dist\g1_demo\g1_demo.exe --mode snapshot -o dist\smoke.png"
 Write-Host ""
 Write-Host "Distribute to colleagues: zip the whole dist\g1_demo folder"
 Write-Host "  (+ optional Launch_G1_Demo.bat). Recipients need no Python."
+Write-Host "  Recipients must EXTRACT the zip before running (not from inside Explorer zip view)."

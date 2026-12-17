@@ -54,7 +54,9 @@ dist\g1_demo\g1_demo.exe --mode snapshot -o dist\smoke.png
 
 1. Zip `dist\g1_demo` (include `_internal` entirely).
 2. Optionally add `dist\Launch_G1_Demo.bat` next to the zip contents so double-click works after unpack.
-3. Send the zip (USB / shared drive / release asset). Recipients unpack and run — no pip, no venv, no Python install.
+3. Send the zip (USB / shared drive / release asset). Recipients **must extract** the archive, then run — no pip, no venv, no Python install.
+
+Do **not** open the zip in Explorer and launch `g1_demo.exe` from inside it. Windows shows a virtual `…\something.zip\g1_demo\…` path; MuJoCo cannot load MJCF/meshes there (`ParseXML: No provider found`). The frozen binary detects this and exits with a clear RU/EN message. `Launch_G1_Demo.bat` also reminds recipients to extract first.
 
 Do not ship only `g1_demo.exe` without `_internal`.
 

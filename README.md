@@ -75,7 +75,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build_windows_exe.ps1
 | `dist\g1_demo\_internal\` | MuJoCo DLL, плагины, MJCF/STL |
 | `dist\Launch_G1_Demo.bat` | ярлык «рядом» — двойной клик |
 
-Раздать коллегам: заархивировать папку `dist\g1_demo` (+ опционально `Launch_G1_Demo.bat`), передать zip. Распаковать и запустить `g1_demo.exe` или ярлык. Python / pip / venv не нужны. Размер бандла большой (~100+ MB) — нормально.
+Раздать коллегам: заархивировать папку `dist\g1_demo` (+ опционально `Launch_G1_Demo.bat`), передать zip. **Обязательно распаковать** архив, затем запустить `g1_demo.exe` или ярлык — не открывать exe изнутри zip в проводнике (MuJoCo не увидит XML/meshes). Python / pip / venv не нужны. Размер бандла большой (~100+ MB) — нормально.
 
 Smoke после сборки:
 
