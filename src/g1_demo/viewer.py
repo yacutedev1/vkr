@@ -16,7 +16,7 @@ from g1_demo.panel import run_companion_panel
 _HELP = """
 G1 Visual Demo — mujoco.viewer (passive)
   Space  Start / Pause
-  R      Reset
+  R      Restart / Перезапуск (full sim reset)
   S      Save RunLog (NPZ)
   L      Replay from log path
   M      Compare replay (metrics summary)
@@ -33,8 +33,8 @@ def _apply_command(ctrl: DemoController, msg: dict) -> None:
     cmd = msg.get("cmd")
     if cmd == "load":
         ctrl.load()
-    elif cmd == "reset":
-        ctrl.reset()
+    elif cmd in ("restart", "reset"):
+        ctrl.restart()
     elif cmd == "start":
         ctrl.start()
     elif cmd == "pause":
@@ -130,7 +130,7 @@ def run_native_viewer(
         if ch == " ":
             ctrl.toggle_run()
         elif ch == "r":
-            ctrl.reset()
+            ctrl.restart()
         elif ch == "s":
             ctrl.save_runlog()
         elif ch == "l":

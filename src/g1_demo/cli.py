@@ -12,7 +12,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="g1-demo",
         description=(
             "Визуальное демо Unitree G1 29 DOF: MuJoCo viewer / панель управления, "
-            "Start/Pause/Reset, RunLog NPZ, replay, загрузка MLP-политики. "
+            "Start/Pause/Restart, RunLog NPZ, replay, загрузка MLP-политики. "
             "Без ROS/Warp."
         ),
     )

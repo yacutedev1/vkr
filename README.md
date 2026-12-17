@@ -124,7 +124,7 @@ python3 -m g1_demo
 | Одно окно (кадр + кнопки) | `python3 -m g1_demo --mode embedded` |
 | Offscreen PNG без дисплея | `python3 -m g1_demo --mode snapshot -o g1.png` |
 
-В native-режиме: **Space** Start/Pause, **R** Reset, **S** Save NPZ, **L** Replay, **M** Compare replay, **.** шаг, **C** continuous, **T** steps, **1/2/3** zeros/hold/mlp, **B/N** задача `stand_balance` / `none`. Статус в панели: `nq`/`nv`/`nu`, `time`, policy, task, `reward`/`return`/`status`, путь журнала и чекпоинта; после Compare — summary метрик расхождения.
+В native-режиме: **Space** Start/Pause, **R** Restart / Перезапуск (полный сброс симуляции), **S** Save NPZ, **L** Replay, **M** Compare replay, **.** шаг, **C** continuous, **T** steps, **1/2/3** zeros/hold/mlp, **B/N** задача `stand_balance` / `none`. В панели — кнопка **Restart / Перезапуск**. Статус: `nq`/`nv`/`nu`, `time`, policy, task, `reward`/`return`/`status`, путь журнала и чекпоинта; после Compare — summary метрик расхождения.
 
 После установки пакета: `g1-sim --steps 10`, `g1-episode --steps 20 --log run.npz`, `g1-train --steps 500`, `g1-demo --task stand_balance`.
 

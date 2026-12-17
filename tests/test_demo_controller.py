@@ -59,6 +59,30 @@ def test_controller_hold_policy_and_reset():
     assert ctrl.steps_done == 0
     assert not ctrl.running
     assert ctrl.data.time == 0.0
+    assert ctrl.message == "restarted"
+
+
+def test_controller_restart_clears_episode_after_fall():
+    ctrl = DemoController(mode="steps", steps_target=5000, task="stand_balance")
+    ctrl.load()
+    ctrl.start()
+    while ctrl.running:
+        ctrl.tick()
+    assert ctrl.episode_status == "fallen"
+    assert ctrl.steps_done > 0
+
+    st = ctrl.restart()
+    assert st.episode_status == "idle"
+    assert st.steps_done == 0
+    assert st.episode_return == 0.0
+    assert st.last_reward == 0.0
+    assert st.time == 0.0
+    assert not st.running
+    assert st.message == "restarted"
+    # После перезапуска Start снова доступен.
+    started = ctrl.start()
+    assert started.running
+    assert started.episode_status == "running"
 
 
 def test_controller_replay_from_saved(tmp_path: Path):
@@ -114,9 +138,9 @@ def test_controller_stand_balance_metrics_and_fall():
     assert st.episode_return != 0.0
     assert not st.running
 
-    # После падения Start требует Reset.
+    # После падения Start требует Restart.
     blocked = ctrl.start()
     assert "fallen" in blocked.message
-    ctrl.reset()
+    ctrl.restart()
     assert ctrl.episode_status == "idle"
     assert ctrl.episode_return == 0.0

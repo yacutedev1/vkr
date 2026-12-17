@@ -17,6 +17,25 @@ import numpy as np
 
 from g1_demo.controller import DemoController, DemoStatus
 
+# Шрифт с кириллицей (иначе «Перезапуск» рисуется как «????»).
+_CYRILLIC_FONT_CANDIDATES = (
+    Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+    Path("/usr/share/fonts/TTF/DejaVuSans.ttf"),
+    Path("C:/Windows/Fonts/arial.ttf"),
+    Path("C:/Windows/Fonts/segoeui.ttf"),
+)
+
+
+def _bind_cyrillic_font(dpg: Any) -> None:
+    """Подключить TTF с кириллицей как default font, если файл найден."""
+    for path in _CYRILLIC_FONT_CANDIDATES:
+        if not path.is_file():
+            continue
+        with dpg.font_registry():
+            with dpg.font(str(path), 16) as font:
+                dpg.bind_font(font)
+        return
+
 
 def _status_lines(st: DemoStatus) -> str:
     ckpt = st.checkpoint_path or "—"
@@ -57,12 +76,16 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
             dpg.set_value("status_text", latest["text"])
 
     dpg.create_context()
+    _bind_cyrillic_font(dpg)
     dpg.create_viewport(title="G1 Demo Controls", width=420, height=560)
     with dpg.window(label="G1 29 DOF", tag="root", width=400, height=540):
         dpg.add_text("Scene / sim")
         with dpg.group(horizontal=True):
             dpg.add_button(label="Load scene", callback=lambda: put("load"))
-            dpg.add_button(label="Reset", callback=lambda: put("reset"))
+            dpg.add_button(
+                label="Restart / Перезапуск",
+                callback=lambda: put("restart"),
+            )
         with dpg.group(horizontal=True):
             dpg.add_button(label="Start", callback=lambda: put("start"))
             dpg.add_button(label="Pause", callback=lambda: put("pause"))
@@ -174,7 +197,7 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
         )), tag="status_text")
         dpg.add_separator()
         dpg.add_text(
-            "Viewer keys: Space Start/Pause | R Reset | S Save | "
+            "Viewer keys: Space Start/Pause | R Restart | S Save | "
             "L Replay | M Compare | . Step | C Continuous | B stand_balance | N none"
         )
 
@@ -249,8 +272,8 @@ def run_embedded_app(
         ctrl.load()
         refresh_labels()
 
-    def on_reset() -> None:
-        ctrl.reset()
+    def on_restart() -> None:
+        ctrl.restart()
         refresh_labels()
 
     def on_start() -> None:
@@ -307,6 +330,7 @@ def run_embedded_app(
         refresh_labels()
 
     dpg.create_context()
+    _bind_cyrillic_font(dpg)
     with dpg.texture_registry():
         dpg.add_raw_texture(
             img_w,
@@ -324,7 +348,10 @@ def run_embedded_app(
                 dpg.add_text("G1 29 DOF demo")
                 with dpg.group(horizontal=True):
                     dpg.add_button(label="Load scene", callback=lambda: on_load())
-                    dpg.add_button(label="Reset", callback=lambda: on_reset())
+                    dpg.add_button(
+                        label="Restart / Перезапуск",
+                        callback=lambda: on_restart(),
+                    )
                 with dpg.group(horizontal=True):
                     dpg.add_button(label="Start", callback=lambda: on_start())
                     dpg.add_button(label="Pause", callback=lambda: on_pause())

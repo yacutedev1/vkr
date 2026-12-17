@@ -132,7 +132,15 @@ class DemoController:
         return self.status()
 
     def reset(self) -> DemoStatus:
-        """Сброс состояния и буфера журнала."""
+        """Сброс состояния и буфера журнала (синоним полного перезапуска симуляции)."""
+        return self.restart()
+
+    def restart(self) -> DemoStatus:
+        """Полный перезапуск симуляции без закрытия окна.
+
+        Сбрасывает MuJoCo state к начальной позе, очищает буфер RunLog,
+        таймер/шаги и метрики эпизода. Окно viewer/панели остаётся открытым.
+        """
         if self.model is None or self.data is None or self.contract is None:
             self.message = "scene not loaded"
             return self.status()
@@ -154,7 +162,7 @@ class DemoController:
         self.episode_return = 0.0
         self.episode_status = "idle"
         self._sync_metrics_from_data()
-        self.message = "reset"
+        self.message = "restarted"
         return self.status()
 
     def set_policy(self, policy: PolicyName) -> DemoStatus:
@@ -201,10 +209,10 @@ class DemoController:
             self.message = "scene not loaded"
             return self.status()
         if self.mode == "steps" and self.steps_done >= self.steps_target:
-            self.message = "steps target already reached; reset first"
+            self.message = "steps target already reached; restart first"
             return self.status()
         if self.episode_status == "fallen":
-            self.message = "fallen; reset first"
+            self.message = "fallen; restart first"
             return self.status()
         self.running = True
         self.episode_status = "running"
