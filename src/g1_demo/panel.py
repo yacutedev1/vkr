@@ -144,6 +144,10 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
                 label="Replay",
                 callback=lambda: put("replay", path=dpg.get_value("log_path")),
             )
+            dpg.add_button(
+                label="Compare replay",
+                callback=lambda: put("compare", path=dpg.get_value("log_path")),
+            )
         dpg.add_separator()
         dpg.add_text("Status")
         dpg.add_text(_status_lines(DemoStatus(
@@ -171,7 +175,7 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
         dpg.add_separator()
         dpg.add_text(
             "Viewer keys: Space Start/Pause | R Reset | S Save | "
-            "L Replay | . Step | C Continuous | B stand_balance | N none"
+            "L Replay | M Compare | . Step | C Continuous | B stand_balance | N none"
         )
 
     dpg.setup_dearpygui()
@@ -297,6 +301,11 @@ def run_embedded_app(
         ctrl.replay_file(path, apply_now=False)
         refresh_labels()
 
+    def on_compare() -> None:
+        path = dpg.get_value("log_path")
+        ctrl.compare_replay(path)
+        refresh_labels()
+
     dpg.create_context()
     with dpg.texture_registry():
         dpg.add_raw_texture(
@@ -352,6 +361,10 @@ def run_embedded_app(
                 with dpg.group(horizontal=True):
                     dpg.add_button(label="Save NPZ", callback=lambda: on_save())
                     dpg.add_button(label="Replay", callback=lambda: on_replay())
+                dpg.add_button(
+                    label="Compare replay",
+                    callback=lambda: on_compare(),
+                )
                 dpg.add_separator()
                 dpg.add_text("", tag="status_text")
 

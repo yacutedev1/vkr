@@ -19,6 +19,7 @@ G1 Visual Demo — mujoco.viewer (passive)
   R      Reset
   S      Save RunLog (NPZ)
   L      Replay from log path
+  M      Compare replay (metrics summary)
   .      Single step
   C      Continuous mode
   T      Steps mode
@@ -60,6 +61,9 @@ def _apply_command(ctrl: DemoController, msg: dict) -> None:
     elif cmd == "replay":
         path = msg.get("path")
         ctrl.replay_file(path, apply_now=False)
+    elif cmd == "compare":
+        path = msg.get("path")
+        ctrl.compare_replay(path)
     elif cmd == "quit":
         ctrl.pause()
         ctrl.message = "panel closed"
@@ -131,6 +135,8 @@ def run_native_viewer(
             ctrl.save_runlog()
         elif ch == "l":
             ctrl.replay_file(apply_now=False)
+        elif ch == "m":
+            ctrl.compare_replay()
         elif ch == ".":
             ctrl.step_once()
         elif ch == "c":

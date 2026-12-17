@@ -11,10 +11,10 @@ ROS 2, симулятор `unitree_mujoco`, DDS и Warp в этот каркас
 | `g1_assets` | `scene_29dof.xml`, `g1_29dof.xml`, 36 STL, `LICENSE`, `SOURCE.md` |
 | `g1_device` | карта актуаторов модели, чтение `qpos`/`qvel`, запись `ctrl` |
 | `g1_sim` | загрузка сцены, `mj_step`, цикл эпизода, CLI |
-| `g1_twin` | `RunLog`, NPZ save/load, CPU-replay |
+| `g1_twin` | `RunLog`, NPZ save/load, CPU-replay, отчёт расхождения (RMSE / max abs), stub sysid |
 | `g1_task` | контракт (суставы `0..28` + IMU) и MVP `StandBalance` (награда / падение) |
 | `g1_train` | демо CPU-trainer: REINFORCE + baseline, numpy MLP, чекпоинт `.npz` |
-| `g1_demo` | GUI-демо: задача, политика (zeros/hold/mlp), reward/return/status, Save/Replay NPZ |
+| `g1_demo` | GUI-демо: задача, политика (zeros/hold/mlp), reward/return/status, Save/Replay/Compare NPZ |
 
 Ассеты скопированы из [unitree_mujoco](https://github.com/unitreerobotics/unitree_mujoco), коммит `1eb6642e3f3fdfb7fb13a9794fd6a2dd93ea0e7d`. Исходные пути и проверка: `src/g1_assets/SOURCE.md`. Лицензия BSD 3-Clause: `src/g1_assets/LICENSE`. XML и meshes не менялись.
 
@@ -52,6 +52,24 @@ python3 -m g1_sim.episode --steps 20 --log /tmp/g1_run.npz
 python3 -m g1_sim.episode --steps 500 --task stand_balance --log /tmp/g1_stand.npz
 python3 -m g1_sim.episode --replay --log /tmp/g1_run.npz --check
 ```
+
+С `--check` печатается summary метрик расхождения (RMSE / max abs по qpos и суставным координатам).
+
+### Цифровой двойник: отчёт recorded vs replay
+
+Сравнить записанный `RunLog` с повторным прогоном тех же команд на CPU MuJoCo:
+
+```bash
+python3 -m g1_sim.episode --steps 20 --log /tmp/g1_run.npz
+python3 -m g1_twin.report --log /tmp/g1_run.npz --out /tmp/report.json
+# опционально текст / markdown:
+python3 -m g1_twin.report --log /tmp/g1_run.npz --out /tmp/report.json \
+  --text /tmp/report.txt --markdown /tmp/report.md
+```
+
+Эквивалент: `g1-twin-report --log /tmp/g1_run.npz -o /tmp/report.json`.
+
+В `g1_demo`: кнопка **Compare replay** (клавиша **M**) или `replay_file(..., apply_now=True)` — в статусе summary `qpos_rmse` / `joint_qpos_max_abs` / `trajectories_close`. Полный sysid (ROS / `mujoco.sysid`) не входит; есть stub API `g1_twin.identify_parameters`.
 
 ### Визуальное демо (защита / показ)
 
@@ -106,7 +124,7 @@ python3 -m g1_demo
 | Одно окно (кадр + кнопки) | `python3 -m g1_demo --mode embedded` |
 | Offscreen PNG без дисплея | `python3 -m g1_demo --mode snapshot -o g1.png` |
 
-В native-режиме: **Space** Start/Pause, **R** Reset, **S** Save NPZ, **L** Replay, **.** шаг, **C** continuous, **T** steps, **1/2/3** zeros/hold/mlp, **B/N** задача `stand_balance` / `none`. Статус в панели: `nq`/`nv`/`nu`, `time`, policy, task, `reward`/`return`/`status`, путь журнала и чекпоинта.
+В native-режиме: **Space** Start/Pause, **R** Reset, **S** Save NPZ, **L** Replay, **M** Compare replay, **.** шаг, **C** continuous, **T** steps, **1/2/3** zeros/hold/mlp, **B/N** задача `stand_balance` / `none`. Статус в панели: `nq`/`nv`/`nu`, `time`, policy, task, `reward`/`return`/`status`, путь журнала и чекпоинта; после Compare — summary метрик расхождения.
 
 После установки пакета: `g1-sim --steps 10`, `g1-episode --steps 20 --log run.npz`, `g1-train --steps 500`, `g1-demo --task stand_balance`.
 
@@ -166,4 +184,4 @@ print(stand.status, stand.episode_return, stand.steps)
 python3 -m pytest tests/ -q
 ```
 
-Тесты компилируют сцену, проверяют эпизод, NPZ round-trip, replay, контракт задачи, короткий `g1_train` smoke и headless-часть `g1_demo` (контроллер + snapshot + загрузка политики). GUI viewer в CI без дисплея не требуется.
+Тесты компилируют сцену, проверяют эпизод, NPZ round-trip, replay, отчёт расхождения twin, контракт задачи, короткий `g1_train` smoke и headless-часть `g1_demo` (контроллер + snapshot + загрузка политики). GUI viewer в CI без дисплея не требуется.

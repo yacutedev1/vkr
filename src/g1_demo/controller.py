@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import mujoco
 import numpy as np
@@ -17,7 +17,14 @@ from g1_sim.episode import reset_episode
 from g1_sim.sim import load_scene, step
 from g1_task import StandBalance, TaskContract
 from g1_train import MlpPolicy
-from g1_twin import RunLog, load_run, replay_run, save_run
+from g1_twin import (
+    DiscrepancyMetrics,
+    RunLog,
+    compare_run_to_model,
+    format_text_report,
+    load_run,
+    save_run,
+)
 
 PolicyName = Literal["zeros", "hold", "mlp"]
 RunMode = Literal["continuous", "steps"]
@@ -93,6 +100,8 @@ class DemoController:
         self._qvel_rows: list[np.ndarray] = []
         self._replay_commands: np.ndarray | None = None
         self._replay_index = 0
+        self.last_compare_metrics: DiscrepancyMetrics | None = None
+        self.last_compare_report: dict[str, Any] | None = None
 
     def _ensure_task(self) -> None:
         if self.model is None or self.contract is None:
@@ -137,6 +146,8 @@ class DemoController:
         self._qvel_rows.clear()
         self._replay_commands = None
         self._replay_index = 0
+        self.last_compare_metrics = None
+        self.last_compare_report = None
         self.steps_done = 0
         self.running = False
         self.last_reward = 0.0
@@ -342,7 +353,14 @@ class DemoController:
         run = load_run(src)
         self.log_path = src
         if apply_now:
-            replayed = replay_run(self.model, run)
+            replayed, metrics, report = compare_run_to_model(
+                self.model,
+                run,
+                log_path=str(src),
+                scene_path=str(self.scene_path),
+            )
+            self.last_compare_metrics = metrics
+            self.last_compare_report = report
             self.data.qpos[:] = replayed.qpos[-1] if replayed.n_steps else run.initial_qpos
             self.data.qvel[:] = replayed.qvel[-1] if replayed.n_steps else run.initial_qvel
             mujoco.mj_forward(self.model, self.data)
@@ -360,7 +378,10 @@ class DemoController:
             self.episode_return = 0.0
             self.episode_status = "replay_done"
             self._sync_metrics_from_data()
-            self.message = f"replay applied {src.name} ({run.n_steps} steps)"
+            close = report["trajectories_close"]
+            self.message = (
+                f"replay --check {src.name}: close={close} {metrics.summary_line()}"
+            )
             return self.status()
 
         reset_episode(self.model, self.data)
@@ -385,6 +406,52 @@ class DemoController:
         self._sync_metrics_from_data()
         self.message = f"replay armed {src.name} ({run.n_steps} steps); press Start"
         return self.status()
+
+    def compare_replay(self, path: Path | str | None = None) -> DemoStatus:
+        """Сравнить NPZ с replay модели и показать summary метрик в ``message``."""
+        if self.model is None or self.data is None:
+            self.message = "scene not loaded"
+            return self.status()
+        src = Path(path) if path is not None else self.log_path
+        run = load_run(src)
+        self.log_path = src
+        replayed, metrics, report = compare_run_to_model(
+            self.model,
+            run,
+            log_path=str(src),
+            scene_path=str(self.scene_path),
+        )
+        self.last_compare_metrics = metrics
+        self.last_compare_report = report
+        self.data.qpos[:] = replayed.qpos[-1] if replayed.n_steps else run.initial_qpos
+        self.data.qvel[:] = replayed.qvel[-1] if replayed.n_steps else run.initial_qvel
+        mujoco.mj_forward(self.model, self.data)
+        self._initial_qpos = np.array(run.initial_qpos, dtype=float, copy=True)
+        self._initial_qvel = np.array(run.initial_qvel, dtype=float, copy=True)
+        self._commands = [np.array(c, dtype=float, copy=True) for c in run.commands]
+        self._times = [float(t) for t in run.times]
+        self._qpos_rows = [np.array(q, dtype=float, copy=True) for q in run.qpos]
+        self._qvel_rows = [np.array(v, dtype=float, copy=True) for v in run.qvel]
+        self.steps_done = run.n_steps
+        self._replay_commands = None
+        self._replay_index = 0
+        self.running = False
+        self.last_reward = 0.0
+        self.episode_return = 0.0
+        self.episode_status = "replay_done"
+        self._sync_metrics_from_data()
+        # Короткий summary в status; полный текст — в last_compare_report.
+        self.message = (
+            f"compare {src.name}: close={report['trajectories_close']} "
+            f"{metrics.summary_line()}"
+        )
+        return self.status()
+
+    def compare_summary_text(self) -> str:
+        """Полный текстовый отчёт последнего compare (или пустая строка)."""
+        if self.last_compare_report is None:
+            return ""
+        return format_text_report(self.last_compare_report)
 
     def status(self) -> DemoStatus:
         loaded = self.model is not None and self.data is not None

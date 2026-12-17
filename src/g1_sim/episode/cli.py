@@ -9,7 +9,12 @@ from pathlib import Path
 from g1_sim.episode import run_episode
 from g1_sim.sim import load_scene
 from g1_task import StandBalance, TaskContract
-from g1_twin import load_run, replay_run, save_run, trajectories_close
+from g1_twin import (
+    compare_run_to_model,
+    format_text_report,
+    load_run,
+    save_run,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -68,15 +73,20 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.replay:
         run = load_run(args.log)
-        replayed = replay_run(model, run)
+        replayed, metrics, report = compare_run_to_model(
+            model,
+            run,
+            log_path=str(args.log),
+        )
         print(f"loaded={args.log}")
         print(f"n_steps={run.n_steps}")
         print(f"nu={run.nu}")
         print(f"time={replayed.times[-1] if replayed.n_steps else 0.0}")
         if args.check:
-            ok = trajectories_close(run, replayed)
-            print(f"trajectories_close={ok}")
-            return 0 if ok else 1
+            print(format_text_report(report))
+            print(f"trajectories_close={report['trajectories_close']}")
+            print(metrics.summary_line())
+            return 0 if report["trajectories_close"] else 1
         return 0
 
     contract = TaskContract(model)
