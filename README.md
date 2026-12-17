@@ -95,7 +95,17 @@ powershell -ExecutionPolicy Bypass -File scripts\build_windows_exe.ps1
 | `dist\g1_demo\_internal\` | MuJoCo DLL, плагины, MJCF/STL |
 | `dist\Launch_G1_Demo.bat` | ярлык «рядом» — двойной клик |
 
-Раздать коллегам: заархивировать папку `dist\g1_demo` (+ опционально `Launch_G1_Demo.bat`), передать zip. **Обязательно распаковать** архив, затем запустить `g1_demo.exe` или ярлык — не открывать exe изнутри zip в проводнике (MuJoCo не увидит XML/meshes). Python / pip / venv не нужны. Размер бандла большой (~100+ MB) — нормально.
+Раздать коллегам: заархивировать папку `dist\g1_demo` (+ опционально `Launch_G1_Demo.bat`), передать zip. **Обязательно распаковать** архив, затем запустить `g1_demo.exe` или ярлык — не открывать exe изнутри zip в проводнике (MuJoCo не увидит XML/meshes). Python / pip / venv не нужны. Размер бандла большой (~100+ MB) — нормально. Каталог `dist/` в git не коммитится.
+
+##### Скачать готовый zip из GitHub Actions
+
+Workflow `.github/workflows/build-windows-exe.yml` собирает Windows onedir на `windows-latest` (Python 3.11 и 3.12) при push в `main` / PR (пути `src/**`, `packaging/**`, `scripts/**`, `pyproject.toml`, сам workflow) и по кнопке **Run workflow** (`workflow_dispatch`).
+
+1. Откройте **Actions** → workflow **Build Windows exe** → нужный run.
+2. Внизу страницы run — **Artifacts**: `g1_demo_windows_onedir-py3.11` или `…-py3.12` (внутри файл `g1_demo_windows_onedir.zip`).
+3. Скачайте, распакуйте zip, запустите `g1_demo\g1_demo.exe` или `Launch_G1_Demo.bat`.
+
+Артефакты хранятся ограниченное время (сейчас 30 дней); для постоянной раздачи лучше Release или ручная передача zip.
 
 Smoke после сборки:
 

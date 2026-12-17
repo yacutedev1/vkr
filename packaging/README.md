@@ -50,9 +50,13 @@ Smoke test:
 dist\g1_demo\g1_demo.exe --mode snapshot -o dist\smoke.png
 ```
 
+## CI (GitHub Actions)
+
+Workflow [`.github/workflows/build-windows-exe.yml`](../.github/workflows/build-windows-exe.yml) builds the same onedir on `windows-latest` and uploads `g1_demo_windows_onedir.zip` as an Actions artifact (`g1_demo_windows_onedir-py3.11` / `…-py3.12`). Triggers: push to `main`, pull requests (packaging-related paths), and `workflow_dispatch`. See the main README section «Скачать готовый zip из GitHub Actions». Do not commit `dist/` or `build/`.
+
 ## Distribute to colleagues
 
-1. Zip `dist\g1_demo` (include `_internal` entirely).
+1. Zip `dist\g1_demo` (include `_internal` entirely), or download the CI artifact above.
 2. Optionally add `dist\Launch_G1_Demo.bat` next to the zip contents so double-click works after unpack.
 3. Send the zip (USB / shared drive / release asset). Recipients **must extract** the archive, then run — no pip, no venv, no Python install.
 
