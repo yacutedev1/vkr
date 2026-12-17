@@ -1,6 +1,6 @@
 # Каркас Python / MuJoCo для Unitree G1 29 DOF
 
-Локальный каркас сценария A: сцена G1 открывается пакетом `mujoco`, делается шаг физики, порядок суставов берётся из актуаторов модели `0..28`. Есть цикл эпизода, журнал на диск (NPZ), CPU-replay и черновик контракта задачи (наблюдение / действие).
+Локальный каркас сценария A: сцена G1 открывается пакетом `mujoco`, делается шаг физики, порядок суставов берётся из актуаторов модели `0..28`. Есть цикл эпизода, журнал на диск (NPZ), CPU-replay, черновик контракта задачи и визуальное демо для защиты.
 
 ROS 2, симулятор `unitree_mujoco`, DDS, Warp и обучение политики в этот каркас не входят. Расчёт идёт на CPU.
 
@@ -13,6 +13,7 @@ ROS 2, симулятор `unitree_mujoco`, DDS, Warp и обучение пол
 | `g1_sim` | загрузка сцены, `mj_step`, цикл эпизода, CLI |
 | `g1_twin` | `RunLog`, NPZ save/load, CPU-replay |
 | `g1_task` | черновик контракта: суставы `0..28` + primary IMU; без награды MVP |
+| `g1_demo` | GUI-демо: `mujoco.viewer` / панель, Start/Pause/Reset, Save/Replay NPZ |
 
 Ассеты скопированы из [unitree_mujoco](https://github.com/unitreerobotics/unitree_mujoco), коммит `1eb6642e3f3fdfb7fb13a9794fd6a2dd93ea0e7d`. Исходные пути и проверка: `src/g1_assets/SOURCE.md`. Лицензия BSD 3-Clause: `src/g1_assets/LICENSE`. XML и meshes не менялись.
 
@@ -24,8 +25,10 @@ ROS 2, симулятор `unitree_mujoco`, DDS, Warp и обучение пол
 
 ```bash
 cd /path/to/repo
-python3 -m pip install -e ".[dev]"
+python3 -m pip install -e ".[dev,demo]"
 ```
+
+`demo` тянет `dearpygui` для панели кнопок. Без панели (только `mujoco.viewer` и клавиши): `pip install -e ".[dev]"`.
 
 Без editable-установки:
 
@@ -48,7 +51,28 @@ python3 -m g1_sim.episode --steps 20 --log /tmp/g1_run.npz
 python3 -m g1_sim.episode --replay --log /tmp/g1_run.npz --check
 ```
 
-После установки пакета: `g1-sim --steps 10`, `g1-episode --steps 20 --log run.npz`.
+### Визуальное демо (защита / показ)
+
+Одна команда — официальный passive viewer + панель управления:
+
+```bash
+python3 -m g1_demo
+```
+
+Эквивалент после установки: `g1-demo`.
+
+| Режим | Команда |
+|---|---|
+| Native viewer + панель | `python3 -m g1_demo` |
+| Только viewer (клавиши) | `python3 -m g1_demo --no-panel` |
+| Одно окно (кадр + кнопки) | `python3 -m g1_demo --mode embedded` |
+| Offscreen PNG без дисплея | `python3 -m g1_demo --mode snapshot -o g1.png` |
+
+В native-режиме: **Space** Start/Pause, **R** Reset, **S** Save NPZ, **L** Replay, **.** шаг, **C** continuous, **T** steps, **1/2** zeros/hold. Статус в панели: `nq`/`nv`/`nu`, `time`, policy, путь журнала.
+
+CLI `g1_sim.episode` не менялся.
+
+После установки пакета: `g1-sim --steps 10`, `g1-episode --steps 20 --log run.npz`, `g1-demo`.
 
 Ожидаемые размеры скомпилированной сцены: `nq=36`, `nv=35`, `nu=29`. Свободное основание `floating_base_joint` в 29 актуаторов не входит.
 
@@ -76,4 +100,4 @@ assert trajectories_close(log, replay_run(model, load_run("run.npz")))
 python3 -m pytest tests/ -q
 ```
 
-Тесты компилируют сцену, проверяют эпизод, NPZ round-trip, replay и форму контракта задачи.
+Тесты компилируют сцену, проверяют эпизод, NPZ round-trip, replay, контракт задачи и headless-часть `g1_demo` (контроллер + snapshot). GUI viewer в CI без дисплея не требуется.

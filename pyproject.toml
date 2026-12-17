@@ -14,10 +14,12 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest"]
+demo = ["dearpygui>=1.10"]
 
 [project.scripts]
 g1-sim = "g1_sim.cli:main"
 g1-episode = "g1_sim.episode.cli:main"
+g1-demo = "g1_demo.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

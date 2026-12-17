@@ -1,0 +1,93 @@
+"""Не-GUI часть g1_demo: контроллер и offscreen snapshot."""
+
+from pathlib import Path
+
+import numpy as np
+
+from g1_demo import DemoController, render_snapshot
+from g1_twin import load_run, trajectories_close
+
+
+def test_controller_load_status_dims():
+    ctrl = DemoController()
+    st = ctrl.load()
+    assert st.loaded
+    assert st.nq == 36
+    assert st.nv == 35
+    assert st.nu == 29
+    assert st.time == 0.0
+    assert st.policy == "zeros"
+
+
+def test_controller_start_pause_steps_and_save(tmp_path: Path):
+    log = tmp_path / "demo.npz"
+    ctrl = DemoController(log_path=log, mode="steps", steps_target=5)
+    ctrl.load()
+    ctrl.start()
+    stepped = 0
+    for _ in range(20):
+        if ctrl.tick():
+            stepped += 1
+    assert stepped == 5
+    assert not ctrl.running
+    assert ctrl.steps_done == 5
+
+    saved = ctrl.save_runlog()
+    assert saved == log
+    run = load_run(log)
+    assert run.n_steps == 5
+    assert run.nu == 29
+    assert np.allclose(run.commands, 0.0)
+
+
+def test_controller_hold_policy_and_reset():
+    ctrl = DemoController(policy="zeros", mode="continuous")
+    ctrl.load()
+    assert ctrl.data is not None
+    hold = np.zeros(ctrl.data.ctrl.shape, dtype=float)
+    hold[3] = 0.2
+    ctrl.data.ctrl[:] = hold
+    ctrl.set_policy("hold")
+    ctrl.start()
+    assert ctrl.tick()
+    run = ctrl.build_runlog()
+    assert np.allclose(run.commands[-1], hold)
+    ctrl.reset()
+    assert ctrl.steps_done == 0
+    assert not ctrl.running
+    assert ctrl.data.time == 0.0
+
+
+def test_controller_replay_from_saved(tmp_path: Path):
+    log = tmp_path / "ep.npz"
+    ctrl = DemoController(log_path=log, mode="steps", steps_target=4)
+    ctrl.load()
+    ctrl.start()
+    while ctrl.running:
+        ctrl.tick()
+    recorded = ctrl.build_runlog()
+    ctrl.save_runlog()
+
+    ctrl2 = DemoController(log_path=log)
+    ctrl2.load()
+    ctrl2.replay_file(log, apply_now=True)
+    assert ctrl2.steps_done == 4
+    assert trajectories_close(recorded, ctrl2.build_runlog())
+
+    ctrl3 = DemoController(log_path=log)
+    ctrl3.load()
+    ctrl3.replay_file(log, apply_now=False)
+    ctrl3.start()
+    while ctrl3.running:
+        ctrl3.tick()
+    assert ctrl3.steps_done == 4
+    assert trajectories_close(recorded, ctrl3.build_runlog())
+
+
+def test_render_snapshot_writes_png(tmp_path: Path):
+    out = tmp_path / "g1.png"
+    path = render_snapshot(out, width=320, height=240, steps=2)
+    assert path == out
+    data = out.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    assert out.stat().st_size > 1000
