@@ -11,6 +11,7 @@ from .reinforce import (
     TrainResult,
     eval_avoid_obstacles,
     eval_stand_balance,
+    train_avoid_obstacles,
     train_stand_balance,
 )
 
@@ -23,5 +24,6 @@ __all__ = [
     "load_checkpoint",
     "policy_action_fn",
     "save_checkpoint",
+    "train_avoid_obstacles",
     "train_stand_balance",
 ]

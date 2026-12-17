@@ -6,6 +6,7 @@
 
 from .contract import (
     ACTION_DIM,
+    HEIGHT_SAMPLE_DIM,
     IMU_ACC_DIM,
     IMU_GYRO_DIM,
     IMU_QUAT_DIM,
@@ -34,6 +35,7 @@ __all__ = [
     "DEFAULT_FALL_UPRIGHT",
     "DEFAULT_HEIGHT_SCALE",
     "DEFAULT_TARGET_HEIGHT",
+    "HEIGHT_SAMPLE_DIM",
     "IMU_ACC_DIM",
     "IMU_GYRO_DIM",
     "IMU_QUAT_DIM",

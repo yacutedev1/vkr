@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -25,9 +26,34 @@ def _safe_id(raw: str) -> str:
     return cleaned[:48]
 
 
+def prop_body_name(prop_id: str) -> str:
+    return f"prop_{_safe_id(prop_id)}"
+
+
+def prop_mocap_id(model: mujoco.MjModel, prop_id: str) -> int | None:
+    """Индекс ``data.mocap_pos`` для props-body, либо ``None`` если нет mocap."""
+    bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, prop_body_name(prop_id))
+    if bid < 0:
+        return None
+    mid = int(model.body_mocapid[bid])
+    return mid if mid >= 0 else None
+
+
+def yaw_quat_wxyz(yaw_deg: float) -> tuple[float, float, float, float]:
+    """Кватернион MuJoCo (wxyz) для поворота вокруг Z."""
+    half = math.radians(float(yaw_deg)) * 0.5
+    return (math.cos(half), 0.0, 0.0, math.sin(half))
+
+
+def yaw_deg_from_quat_wxyz(quat: tuple[float, float, float, float] | list[float]) -> float:
+    w, x, y, z = (float(q) for q in quat)
+    # yaw from wxyz around Z (x≈y≈0 для нашего props)
+    return math.degrees(2.0 * math.atan2(z, w))
+
+
 @dataclass
 class Prop:
-    """Один объект в сцене (фиксированное body + geom с контактами)."""
+    """Один объект в сцене (mocap body + geom с контактами — live-drag без reload)."""
 
     id: str
     type: PropType = "box"
@@ -89,8 +115,9 @@ class Prop:
                 f'<geom name="{name}_geom" type="sphere" size="{r:.6f}" '
                 f'rgba="{rgba}" contype="1" conaffinity="1"/>'
             )
+        # mocap=true: native viewer и demo могут двигать объект без пересборки MJCF.
         return (
-            f'    <body name="{name}" pos="{pos}" euler="0 0 {yaw}">\n'
+            f'    <body name="{name}" mocap="true" pos="{pos}" euler="0 0 {yaw}">\n'
             f"      {geom}\n"
             f"    </body>"
         )
@@ -172,42 +199,78 @@ def load_layout(path: Path | str) -> PropLayout:
     return PropLayout.from_dict(raw)
 
 
+GOAL_MARKER_MJCF = (
+    '    <!-- g1_demo goal waypoint (visual mocap, no collision) -->\n'
+    '    <body name="goal_marker" mocap="true" pos="2 0 0.02">\n'
+    '      <geom name="goal_marker_geom" type="cylinder" size="0.18 0.02" '
+    'rgba="0.15 0.85 0.35 0.55" contype="0" conaffinity="0" group="1"/>\n'
+    '      <geom name="goal_marker_pole" type="cylinder" size="0.02 0.25" '
+    'pos="0 0 0.27" rgba="0.15 0.85 0.35 0.7" contype="0" conaffinity="0" group="1"/>\n'
+    "    </body>\n"
+)
+
+GOAL_MARKER_BODY = "goal_marker"
+
+
 def compose_scene_xml(
     layout: PropLayout,
     *,
     base_scene: Path | str | None = None,
+    include_goal_marker: bool = True,
+    include_sim_cameras: bool = True,
 ) -> str:
-    """Вставить props в ``</worldbody>`` базовой сцены."""
+    """Вставить props (+ waypoint + sim-камеры) в базовую сцену."""
+    from g1_demo.sim_cameras import inject_sim_cameras
+
     scene_path = Path(base_scene) if base_scene is not None else SCENE_XML
     xml = scene_path.read_text(encoding="utf-8")
+    if include_sim_cameras:
+        xml = inject_sim_cameras(xml)
     marker = "</worldbody>"
     if marker not in xml:
         raise ValueError(f"no </worldbody> in {scene_path}")
+    parts: list[str] = []
     fragment = layout.to_mjcf_fragment()
-    if not fragment:
+    if fragment:
+        parts.append(fragment)
+    if include_goal_marker:
+        parts.append(GOAL_MARKER_MJCF)
+    if not parts:
         return xml
-    return xml.replace(marker, fragment + "  " + marker, 1)
+    return xml.replace(marker, "".join(parts) + "  " + marker, 1)
 
 
 def load_scene_with_props(
     layout: PropLayout | None = None,
     *,
     base_scene: Path | str | None = None,
+    include_goal_marker: bool = True,
 ) -> tuple[mujoco.MjModel, mujoco.MjData]:
-    """Собрать модель: база G1 + props. Пустой layout ≡ обычный ``load_scene``."""
+    """Собрать модель: база G1 + props + waypoint marker."""
     scene_path = Path(base_scene) if base_scene is not None else SCENE_XML
     assert_not_inside_zip(scene_path, *(_frozen_roots() if is_frozen() else []))
     if not scene_path.is_file():
         raise FileNotFoundError(f"Scene XML not found: {scene_path}")
 
     layout = layout or PropLayout()
-    if not layout.props:
+    # Всегда через compose, чтобы был видимый goal_marker (даже без props).
+    if not layout.props and not include_goal_marker:
         from g1_sim.sim import load_scene
 
         return load_scene(scene_path)
 
-    xml = compose_scene_xml(layout, base_scene=scene_path)
+    xml = compose_scene_xml(
+        layout, base_scene=scene_path, include_goal_marker=include_goal_marker
+    )
     return load_scene_from_xml_string(xml, assets_dir=scene_path.parent)
+
+
+def goal_mocap_id(model: mujoco.MjModel) -> int | None:
+    bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, GOAL_MARKER_BODY)
+    if bid < 0:
+        return None
+    mid = int(model.body_mocapid[bid])
+    return mid if mid >= 0 else None
 
 
 def default_prop(prop_type: PropType, prop_id: str) -> Prop:

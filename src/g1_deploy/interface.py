@@ -11,7 +11,13 @@ from typing import Protocol
 
 import numpy as np
 
-from g1_task.contract import ACTION_DIM, OBSERVATION_DIM, Action, Observation
+from g1_task.contract import (
+    ACTION_DIM,
+    HEIGHT_SAMPLE_DIM,
+    OBSERVATION_DIM,
+    Action,
+    Observation,
+)
 
 
 @dataclass(frozen=True)
@@ -83,6 +89,7 @@ class DeployStub:
             imu_quat=np.array([1.0, 0.0, 0.0, 0.0]),
             imu_gyro=z(3),
             imu_acc=z(3),
+            height_samples=np.ones(HEIGHT_SAMPLE_DIM),
         )
 
     def write_action(self, action: Action) -> None:

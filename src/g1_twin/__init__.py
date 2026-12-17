@@ -12,6 +12,7 @@ from .report import (
     format_text_report,
     write_report,
 )
+from .plot import write_trajectory_goal_plot, write_trajectory_goal_svg
 from .sysid import SysIdRequest, SysIdResult, identify_parameters
 
 __all__ = [
@@ -31,4 +32,6 @@ __all__ = [
     "save_run",
     "trajectories_close",
     "write_report",
+    "write_trajectory_goal_plot",
+    "write_trajectory_goal_svg",
 ]

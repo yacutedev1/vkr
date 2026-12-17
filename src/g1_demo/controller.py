@@ -18,15 +18,27 @@ import shutil
 import subprocess
 
 from g1_demo.camera import CAMERA_PRESETS, CameraPreset
+from g1_demo.goto_assist import GotoAssist
 from g1_demo.props import (
     Prop,
     PropLayout,
     PropType,
     default_prop,
+    goal_mocap_id,
     load_layout,
     load_scene_with_props,
+    prop_mocap_id,
     save_layout,
+    yaw_deg_from_quat_wxyz,
+    yaw_quat_wxyz,
 )
+from g1_demo.sim_cameras import (
+    CAMERA_LABELS_RU,
+    ONBOARD_FRONT,
+    list_model_cameras,
+    render_sim_camera,
+)
+from g1_demo.video import render_frame, write_episode_video
 from g1_demo.stand_assist import StandAssist
 from g1_sim.episode import reset_episode
 from g1_sim.sim import step
@@ -43,7 +55,7 @@ from g1_twin import (
     save_run,
 )
 
-PolicyName = Literal["zeros", "hold", "mlp", "manual", "stand"]
+PolicyName = Literal["zeros", "hold", "mlp", "manual", "stand", "goto"]
 RunMode = Literal["continuous", "steps"]
 TaskName = Literal["none", "stand_balance", "avoid_obstacles"]
 EpisodeUIStatus = Literal[
@@ -141,6 +153,10 @@ class DemoStatus:
     drag_mode: bool = False
     log_preview: str = ""
     last_log_path: str = ""
+    preview_camera: str = "onboard_front"
+    preview_paused: bool = False
+    sensors_text: str = ""
+    camera_list: str = ""
 
 
 class DemoController:
@@ -211,11 +227,16 @@ class DemoController:
         self.last_experiment_dir = ""
         self.last_experiment_summary = ""
         self.stand_assist: StandAssist | None = None
+        self.goto_assist: GotoAssist | None = None
         self.drag_mode = False
         self.props_frozen = False
         self._log_lines: list[str] = []
         self.last_log_path = ""
         self._clipboard_text = ""
+        self.preview_camera: str = ONBOARD_FRONT
+        self.preview_paused = False
+        self._preview_renderer: mujoco.Renderer | None = None
+        self.last_preview_rgb: np.ndarray | None = None
 
     def _ensure_task(self) -> None:
         if self.model is None or self.contract is None:
@@ -267,14 +288,23 @@ class DemoController:
         )
         self.contract = TaskContract(self.model)
         self.stand_assist = StandAssist(self.model)
+        self.goto_assist = GotoAssist(self.model, goal_xy=self.goal_xy)
         self._ensure_task()
         self.props_dirty = False
         self.viewer_reload_requested = True
         self.reset()
         if self.stand_assist is not None and self.data is not None:
             self.stand_assist.capture_pose(self.data)
+        if self.goto_assist is not None and self.data is not None:
+            self.goto_assist.capture_pose(self.data)
+            self.goto_assist.set_goal(*self.goal_xy)
+        self.sync_goal_marker()
+        self._preview_renderer = None
+        cams = list_model_cameras(self.model)
+        if self.preview_camera not in cams and cams:
+            self.preview_camera = cams[0]
         n = len(self.props_layout.props)
-        self._push_log(f"loaded {self.scene_path.name} (props={n})")
+        self._push_log(f"loaded {self.scene_path.name} (props={n} cams={cams})")
         self.message = f"loaded {self.scene_path.name} (props={n})"
         return self.status()
 
@@ -322,20 +352,28 @@ class DemoController:
             self.stand_task.on_reset(self.data)
         if self.stand_assist is not None:
             self.stand_assist.capture_pose(self.data)
-            if self.policy != "stand":
+            if self.policy not in ("stand", "goto"):
                 self.stand_assist.clear_xfrc(self.data)
+        if self.goto_assist is not None:
+            self.goto_assist.capture_pose(self.data)
+            self.goto_assist.set_goal(*self.goal_xy)
+            if self.policy != "goto":
+                self.goto_assist.clear_xfrc(self.data)
         self._sync_metrics_from_data()
         self.message = "restarted"
         self._push_log("restarted")
         return self.status()
 
     def set_policy(self, policy: PolicyName) -> DemoStatus:
-        if policy not in ("zeros", "hold", "mlp", "manual", "stand"):
+        if policy not in ("zeros", "hold", "mlp", "manual", "stand", "goto"):
             raise ValueError(f"unknown policy {policy!r}")
         if policy == "mlp" and self.mlp_policy is None:
             raise ValueError("mlp policy requires load_checkpoint() first")
-        if self.data is not None and self.stand_assist is not None and policy != "stand":
-            self.stand_assist.clear_xfrc(self.data)
+        if self.data is not None:
+            if self.stand_assist is not None and policy != "stand":
+                self.stand_assist.clear_xfrc(self.data)
+            if self.goto_assist is not None and policy != "goto":
+                self.goto_assist.clear_xfrc(self.data)
         self.policy = policy
         if self.data is not None:
             self._hold_ctrl = np.array(self.data.ctrl, dtype=float, copy=True)
@@ -343,6 +381,12 @@ class DemoController:
                 self.joint_targets = np.array(self.data.ctrl, dtype=float, copy=True)
             if policy == "stand" and self.stand_assist is not None:
                 self.stand_assist.capture_pose(self.data)
+            if policy == "goto":
+                if self.goto_assist is None and self.model is not None:
+                    self.goto_assist = GotoAssist(self.model, goal_xy=self.goal_xy)
+                if self.goto_assist is not None:
+                    self.goto_assist.capture_pose(self.data)
+                    self.goto_assist.set_goal(*self.goal_xy)
         self.message = f"policy={policy}"
         self._push_log(self.message)
         return self.status()
@@ -368,6 +412,102 @@ class DemoController:
         self.camera_preset = preset
         self.message = f"camera={preset}"
         return self.status()
+
+    def available_preview_cameras(self) -> list[str]:
+        if self.model is None:
+            return []
+        names = list_model_cameras(self.model)
+        return names + ["free"]
+
+    def set_preview_camera(self, name: str) -> DemoStatus:
+        """Выбор sim-камеры для превью (не USB)."""
+        allowed = self.available_preview_cameras()
+        if name not in allowed:
+            self.message = f"нет камеры {name!r}; доступны: {', '.join(allowed) or '—'}"
+            return self.status()
+        self.preview_camera = name
+        label = CAMERA_LABELS_RU.get(name, name)
+        self.message = f"превью камеры: {label}"
+        self._push_log(self.message)
+        if not self.preview_paused:
+            self.refresh_camera_preview()
+        return self.status()
+
+    def set_preview_paused(self, paused: bool) -> DemoStatus:
+        self.preview_paused = bool(paused)
+        self.message = "превью на паузе" if self.preview_paused else "превью обновляется"
+        return self.status()
+
+    def refresh_camera_preview(
+        self,
+        *,
+        width: int = 320,
+        height: int = 240,
+    ) -> np.ndarray | None:
+        """Снять кадр с текущей sim-камеры → ``last_preview_rgb``."""
+        if self.model is None or self.data is None:
+            return None
+        mujoco.mj_forward(self.model, self.data)
+        free_cam = None
+        if self.preview_camera == "free":
+            free_cam = mujoco.MjvCamera()
+            mujoco.mjv_defaultCamera(free_cam)
+            from g1_demo.camera import apply_camera_preset
+
+            apply_camera_preset(free_cam, self.camera_preset)
+        try:
+            rgb, self._preview_renderer = render_sim_camera(
+                self.model,
+                self.data,
+                self.preview_camera,
+                width=width,
+                height=height,
+                free_cam=free_cam,
+                renderer=self._preview_renderer,
+            )
+        except ValueError as exc:
+            self.message = str(exc)
+            return None
+        self.last_preview_rgb = rgb
+        return rgb
+
+    def sensors_panel_text(self) -> str:
+        """Текстовая панель сенсоров: IMU, лучи, суставы, frame_pos."""
+        if self.model is None or self.data is None or self.contract is None:
+            return "сенсоры: сцена не загружена"
+        obs = self.contract.observe(self.data)
+        lines = [
+            "Источник: симуляция MuJoCo (не USB-вебкамера).",
+            f"камера превью: {CAMERA_LABELS_RU.get(self.preview_camera, self.preview_camera)}"
+            f"{' [пауза]' if self.preview_paused else ''}",
+            "",
+            "— IMU (primary) —",
+            f"quat={np.array2string(obs.imu_quat, precision=3)}",
+            f"gyro={np.array2string(obs.imu_gyro, precision=3)}",
+            f"acc ={np.array2string(obs.imu_acc, precision=3)}",
+            "",
+            "— raycast / height samples —",
+            f"rays={np.array2string(obs.height_samples, precision=3)}",
+            "",
+            "— суставы (первые 6 q / dq) —",
+            f"q ={np.array2string(obs.joint_qpos[:6], precision=3)}",
+            f"dq={np.array2string(obs.joint_qvel[:6], precision=3)}",
+        ]
+        # frame_pos / frame_vel если есть в модели
+        for sname in ("frame_pos", "frame_vel", "secondary_imu_gyro"):
+            sid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SENSOR, sname)
+            if sid < 0:
+                continue
+            adr = int(self.model.sensor_adr[sid])
+            dim = int(self.model.sensor_dim[sid])
+            val = np.array(self.data.sensordata[adr : adr + dim], dtype=float)
+            lines.append(f"{sname}={np.array2string(val, precision=3)}")
+        lines.append("")
+        lines.append(
+            f"obs_dim={self.contract.observation_dim}  "
+            f"nsensor={self.model.nsensor}  ncam={self.model.ncam}"
+        )
+        return "\n".join(lines)
 
     def set_joint_group(self, group: str) -> DemoStatus:
         if group not in JOINT_GROUPS:
@@ -456,16 +596,47 @@ class DemoController:
             self._push_log(self.message)
             return self.status()
 
-        self._sync_metrics_from_data()
         if task == "avoid_obstacles":
+            # stand/zeros не ведут к цели — включаем демо-локомоцию goto.
+            if self.policy in ("zeros", "hold", "stand", "manual"):
+                if self.goto_assist is None and self.model is not None:
+                    self.goto_assist = GotoAssist(self.model, goal_xy=self.goal_xy)
+                if self.goto_assist is not None and self.data is not None:
+                    self.goto_assist.capture_pose(self.data)
+                    self.goto_assist.set_goal(*self.goal_xy)
+                if self.stand_assist is not None and self.data is not None:
+                    self.stand_assist.clear_xfrc(self.data)
+                self.policy = "goto"
+            self._sync_metrics_from_data()
             self.message = (
-                f"task=обход goal=({self.goal_xy[0]:.2f},{self.goal_xy[1]:.2f}) "
-                f"props={len(self.props_layout.props)}"
+                f"задача=обход; политика={self.policy}; "
+                f"цель=({self.goal_xy[0]:.2f},{self.goal_xy[1]:.2f}); "
+                f"props={len(self.props_layout.props)}. "
+                "Старт — робот идёт к цели (goto-assist)."
             )
-        else:
-            self.message = f"task={task}"
+            self._push_log(self.message)
+            return self.status()
+
+        if self.policy == "goto" and task == "none":
+            if self.goto_assist is not None and self.data is not None:
+                self.goto_assist.clear_xfrc(self.data)
+            self.policy = "zeros"
+        self._sync_metrics_from_data()
+        self.message = f"task={task}"
         self._push_log(self.message)
         return self.status()
+
+    def sync_goal_marker(self) -> None:
+        """Поставить видимый waypoint (mocap goal_marker) в goal_xy."""
+        if self.model is None or self.data is None:
+            return
+        mid = goal_mocap_id(self.model)
+        if mid is None:
+            return
+        self.data.mocap_pos[mid, 0] = self.goal_xy[0]
+        self.data.mocap_pos[mid, 1] = self.goal_xy[1]
+        self.data.mocap_pos[mid, 2] = 0.02
+        mujoco.mj_forward(self.model, self.data)
 
     def set_goal(self, x: float, y: float) -> DemoStatus:
         self.goal_xy = (float(x), float(y))
@@ -473,6 +644,9 @@ class DemoController:
             self.stand_task.set_goal(*self.goal_xy)
             if self.data is not None:
                 self.stand_task.on_reset(self.data)
+        if self.goto_assist is not None:
+            self.goto_assist.set_goal(*self.goal_xy)
+        self.sync_goal_marker()
         self._sync_metrics_from_data()
         self.message = f"цель=({self.goal_xy[0]:.2f}, {self.goal_xy[1]:.2f})"
         return self.status()
@@ -510,6 +684,50 @@ class DemoController:
         self.message = f"выбран {prop.id} ({prop.type})"
         return self.status()
 
+    def _write_prop_mocap(self, prop: Prop) -> bool:
+        """Записать позу props в ``mocap_pos`` без пересборки MJCF."""
+        if self.model is None or self.data is None:
+            return False
+        mid = prop_mocap_id(self.model, prop.id)
+        if mid is None:
+            return False
+        self.data.mocap_pos[mid] = prop.pos
+        self.data.mocap_quat[mid] = yaw_quat_wxyz(prop.yaw_deg)
+        mujoco.mj_forward(self.model, self.data)
+        return True
+
+    def sync_props_from_mocap(self) -> bool:
+        """Считать позы mocap (в т.ч. после drag в native viewer) в layout."""
+        if self.model is None or self.data is None:
+            return False
+        changed = False
+        for i, prop in enumerate(list(self.props_layout.props)):
+            mid = prop_mocap_id(self.model, prop.id)
+            if mid is None:
+                continue
+            pos = (
+                float(self.data.mocap_pos[mid, 0]),
+                float(self.data.mocap_pos[mid, 1]),
+                float(self.data.mocap_pos[mid, 2]),
+            )
+            yaw = yaw_deg_from_quat_wxyz(self.data.mocap_quat[mid])
+            if (
+                abs(pos[0] - prop.pos[0]) > 1e-6
+                or abs(pos[1] - prop.pos[1]) > 1e-6
+                or abs(pos[2] - prop.pos[2]) > 1e-6
+                or abs(yaw - prop.yaw_deg) > 1e-3
+            ):
+                self.props_layout.props[i] = Prop(
+                    id=prop.id,
+                    type=prop.type,
+                    pos=pos,
+                    size=prop.size,
+                    yaw_deg=yaw,
+                    rgba=prop.rgba,
+                )
+                changed = True
+        return changed
+
     def update_selected_prop(
         self,
         *,
@@ -533,12 +751,16 @@ class DemoController:
             pos[1] = float(y)
         if z is not None:
             pos[2] = float(z)
+        size_changed = False
         if sx is not None:
             size[0] = float(sx)
+            size_changed = True
         if sy is not None:
             size[1] = float(sy)
+            size_changed = True
         if sz is not None:
             size[2] = float(sz)
+            size_changed = True
         yaw = prop.yaw_deg if yaw_deg is None else float(yaw_deg)
         updated = Prop(
             id=prop.id,
@@ -552,6 +774,16 @@ class DemoController:
             if p.id == prop.id:
                 self.props_layout.props[i] = updated
                 break
+        if size_changed:
+            self.props_dirty = True
+            self.message = f"изменён размер {updated.id} — «Применить к физике»"
+            return self.status()
+        if self._write_prop_mocap(updated):
+            self.message = (
+                f"сдвинут {updated.id} live "
+                f"({updated.pos[0]:.2f},{updated.pos[1]:.2f},{updated.pos[2]:.2f})"
+            )
+            return self.status()
         self.props_dirty = True
         self.message = f"изменён {updated.id} (нужно «Применить к физике»)"
         return self.status()
@@ -564,7 +796,7 @@ class DemoController:
         *,
         apply: bool = False,
     ) -> DemoStatus:
-        """Сдвиг выбранного props (кнопки/drag). ``apply=True`` — сразу в физику."""
+        """Сдвиг выбранного props (кнопки/drag). Live mocap; ``apply`` — reload при dirty."""
         prop = self.props_layout.get(self.selected_prop_id)
         if prop is None:
             self.message = "объект не выбран — сначала Выбрать / добавить"
@@ -574,7 +806,7 @@ class DemoController:
             y=prop.pos[1] + float(dy),
             z=prop.pos[2] + float(dz),
         )
-        if apply:
+        if apply and self.props_dirty:
             return self.apply_props()
         return st
 
@@ -584,10 +816,11 @@ class DemoController:
         if self.drag_mode:
             self.pause()
             self.message = (
-                "режим сдвига: стрелки в панели или drag в embedded; "
-                "затем «Применить к физике»"
+                "сдвиг ВКЛ: в native — двойной клик по объекту, Ctrl+ПКМ тянуть; "
+                "в панели — стрелки / drag по кадру embedded. Поза пишется в mocap сразу."
             )
         else:
+            self.sync_props_from_mocap()
             self.message = "режим сдвига выключен"
         self._push_log(self.message)
         return self.status()
@@ -599,16 +832,16 @@ class DemoController:
             self.message = "объект не выбран"
             return self.status()
         st = self.update_selected_prop(x=float(x), y=float(y), z=prop.pos[2])
-        if apply:
+        if apply and self.props_dirty:
             return self.apply_props()
         return st
 
     def apply_props(self) -> DemoStatus:
-        """Пересобрать MjModel с props (физика/коллизии). Viewer нужно relaunch."""
+        """Пересобрать MjModel с props (добавление/удаление/размер). Viewer relaunch."""
         st = self.load(self.scene_path)
         self.message = (
-            f"физика обновлена, props={len(self.props_layout.props)}; "
-            "viewer перезапускается"
+            f"физика обновлена, props={len(self.props_layout.props)} (mocap); "
+            "viewer перезапускается. Дальше позу можно двигать live без reload."
         )
         return st
 
@@ -687,8 +920,15 @@ class DemoController:
             if self.stand_assist is None or self.data is None:
                 return np.zeros(self.model.nu, dtype=float)
             return self.stand_assist.apply(self.data)
-        if self.data is not None and self.stand_assist is not None:
-            self.stand_assist.clear_xfrc(self.data)
+        if self.policy == "goto":
+            if self.goto_assist is None or self.data is None:
+                return np.zeros(self.model.nu, dtype=float)
+            return self.goto_assist.apply(self.data)
+        if self.data is not None:
+            if self.stand_assist is not None:
+                self.stand_assist.clear_xfrc(self.data)
+            if self.goto_assist is not None:
+                self.goto_assist.clear_xfrc(self.data)
         return np.zeros(self.model.nu, dtype=float)
 
     def tick(self) -> bool:
@@ -983,8 +1223,89 @@ class DemoController:
             f"obs[{len(vec)}]: [{head} …]\n"
             f"imu_quat={np.array2string(obs.imu_quat, precision=2)}\n"
             f"gyro={np.array2string(obs.imu_gyro, precision=2)} "
-            f"acc={np.array2string(obs.imu_acc, precision=2)}"
+            f"acc={np.array2string(obs.imu_acc, precision=2)}\n"
+            f"rays={np.array2string(obs.height_samples, precision=2)}"
         )
+
+    def train_avoid_checkpoint(
+        self,
+        *,
+        out: Path | str = Path("avoid_obstacles_policy.npz"),
+        steps: int = 400,
+        max_episode_steps: int = 80,
+        seed: int | None = None,
+    ) -> DemoStatus:
+        """Короткое CPU-обучение обхода → чекпоинт → policy=mlp."""
+        from g1_train import TrainConfig, train_avoid_obstacles
+
+        result = train_avoid_obstacles(
+            TrainConfig(
+                total_env_steps=int(steps),
+                max_episode_steps=int(max_episode_steps),
+                hidden=64,
+                seed=int(self.seed if seed is None else seed),
+                log_every=0,
+            ),
+            checkpoint_path=out,
+            goal_xy=self.goal_xy,
+        )
+        self.load_checkpoint(result.checkpoint)
+        self.set_task("avoid_obstacles")
+        self.message = (
+            f"обучен обход → {result.checkpoint.name} "
+            f"episodes={result.episodes} mean_return={result.mean_return:.3f}"
+        )
+        self._push_log(self.message)
+        return self.status()
+
+    def record_episode_video(
+        self,
+        path: Path | str | None = None,
+        *,
+        max_steps: int = 200,
+        every: int = 4,
+        width: int = 320,
+        height: int = 240,
+    ) -> DemoStatus:
+        """Прогнать эпизод и сохранить короткий GIF/MP4."""
+        if self.model is None or self.data is None:
+            self.message = "scene not loaded"
+            return self.status()
+        out = Path(path) if path is not None else Path("episode.gif")
+        self.restart()
+        self.sync_goal_marker()
+        self.start()
+        frames: list[np.ndarray] = []
+        renderer = None
+        look = (float(self.goal_xy[0]) * 0.4, 0.0, 0.7)
+        steps = 0
+        while steps < max_steps and self.running:
+            if not self.tick():
+                break
+            steps += 1
+            if steps % max(1, every) != 0 and self.running:
+                continue
+            rgb, renderer = render_frame(
+                self.model,
+                self.data,
+                width=width,
+                height=height,
+                lookat=look,
+                renderer=renderer,
+            )
+            frames.append(rgb)
+        if not frames:
+            # хотя бы один кадр в конце
+            rgb, _ = render_frame(
+                self.model, self.data, width=width, height=height, lookat=look
+            )
+            frames.append(rgb)
+        saved = write_episode_video(out, frames, fps=8.0)
+        self.message = (
+            f"видео → {saved} frames={len(frames)} status={self.episode_status}"
+        )
+        self._push_log(self.message)
+        return self.status()
 
     def capture_before_eval(self, max_steps: int | None = None) -> DemoStatus:
         """Базовый прогон (обычно zeros/hold) до загрузки политики."""
@@ -1030,15 +1351,19 @@ class DemoController:
         """Воспроизводимый эксперимент → артефакты в ``out_dir``."""
         from g1_demo.experiment import run_experiment
 
+        task = "avoid_obstacles" if self.task_name == "none" else self.task_name
         result = run_experiment(
             out_dir=out_dir,
             seed=self.seed if seed is None else int(seed),
             steps=self.steps_target if steps is None else int(steps),
-            task="stand_balance" if self.task_name == "none" else self.task_name,
+            task=task,
             checkpoint=checkpoint
             if checkpoint is not None
             else (self.checkpoint_path if self.checkpoint_path else None),
             scene=self.scene_path if self.model is not None else None,
+            goal_xy=self.goal_xy,
+            with_default_box=(task == "avoid_obstacles" and not self.props_layout.props),
+            record_video=True,
             ctrl=self,
         )
         self.message = (
@@ -1115,6 +1440,16 @@ class DemoController:
             drag_mode=bool(self.drag_mode),
             log_preview="\n".join(self._log_lines[-12:]) if self._log_lines else "",
             last_log_path=str(self.last_log_path),
+            preview_camera=str(self.preview_camera),
+            preview_paused=bool(self.preview_paused),
+            sensors_text=self.sensors_panel_text() if loaded else "",
+            camera_list=(
+                ", ".join(
+                    CAMERA_LABELS_RU.get(n, n) for n in self.available_preview_cameras()
+                )
+                if loaded
+                else ""
+            ),
         )
 
     def run_eval(self, max_steps: int | None = None) -> DemoStatus:
