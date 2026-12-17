@@ -115,6 +115,16 @@ def _apply_command(ctrl: DemoController, msg: dict, cam: object | None = None) -
         ctrl.capture_before_eval()
     elif cmd == "run_after":
         ctrl.run_after_policy_eval()
+    elif cmd == "train_avoid":
+        ctrl.train_avoid_checkpoint(
+            out=msg.get("out", "avoid_obstacles_policy.npz"),
+            steps=int(msg.get("steps", 400)),
+        )
+    elif cmd == "record_video":
+        ctrl.record_episode_video(
+            msg.get("path", "episode.gif"),
+            max_steps=int(msg.get("max_steps", 200)),
+        )
     elif cmd == "run_experiment":
         ctrl.set_seed(int(msg.get("seed", ctrl.seed)))
         if msg.get("steps_target") is not None:

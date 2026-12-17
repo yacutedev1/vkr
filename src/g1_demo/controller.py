@@ -24,6 +24,7 @@ from g1_demo.props import (
     PropLayout,
     PropType,
     default_prop,
+    goal_mocap_id,
     load_layout,
     load_scene_with_props,
     prop_mocap_id,
@@ -31,6 +32,7 @@ from g1_demo.props import (
     yaw_deg_from_quat_wxyz,
     yaw_quat_wxyz,
 )
+from g1_demo.video import render_frame, write_episode_video
 from g1_demo.stand_assist import StandAssist
 from g1_sim.episode import reset_episode
 from g1_sim.sim import step
@@ -282,6 +284,7 @@ class DemoController:
         if self.goto_assist is not None and self.data is not None:
             self.goto_assist.capture_pose(self.data)
             self.goto_assist.set_goal(*self.goal_xy)
+        self.sync_goal_marker()
         n = len(self.props_layout.props)
         self._push_log(f"loaded {self.scene_path.name} (props={n})")
         self.message = f"loaded {self.scene_path.name} (props={n})"
@@ -509,6 +512,18 @@ class DemoController:
         self._push_log(self.message)
         return self.status()
 
+    def sync_goal_marker(self) -> None:
+        """Поставить видимый waypoint (mocap goal_marker) в goal_xy."""
+        if self.model is None or self.data is None:
+            return
+        mid = goal_mocap_id(self.model)
+        if mid is None:
+            return
+        self.data.mocap_pos[mid, 0] = self.goal_xy[0]
+        self.data.mocap_pos[mid, 1] = self.goal_xy[1]
+        self.data.mocap_pos[mid, 2] = 0.02
+        mujoco.mj_forward(self.model, self.data)
+
     def set_goal(self, x: float, y: float) -> DemoStatus:
         self.goal_xy = (float(x), float(y))
         if isinstance(self.stand_task, AvoidObstacles):
@@ -517,6 +532,7 @@ class DemoController:
                 self.stand_task.on_reset(self.data)
         if self.goto_assist is not None:
             self.goto_assist.set_goal(*self.goal_xy)
+        self.sync_goal_marker()
         self._sync_metrics_from_data()
         self.message = f"цель=({self.goal_xy[0]:.2f}, {self.goal_xy[1]:.2f})"
         return self.status()
@@ -1093,8 +1109,89 @@ class DemoController:
             f"obs[{len(vec)}]: [{head} …]\n"
             f"imu_quat={np.array2string(obs.imu_quat, precision=2)}\n"
             f"gyro={np.array2string(obs.imu_gyro, precision=2)} "
-            f"acc={np.array2string(obs.imu_acc, precision=2)}"
+            f"acc={np.array2string(obs.imu_acc, precision=2)}\n"
+            f"rays={np.array2string(obs.height_samples, precision=2)}"
         )
+
+    def train_avoid_checkpoint(
+        self,
+        *,
+        out: Path | str = Path("avoid_obstacles_policy.npz"),
+        steps: int = 400,
+        max_episode_steps: int = 80,
+        seed: int | None = None,
+    ) -> DemoStatus:
+        """Короткое CPU-обучение обхода → чекпоинт → policy=mlp."""
+        from g1_train import TrainConfig, train_avoid_obstacles
+
+        result = train_avoid_obstacles(
+            TrainConfig(
+                total_env_steps=int(steps),
+                max_episode_steps=int(max_episode_steps),
+                hidden=64,
+                seed=int(self.seed if seed is None else seed),
+                log_every=0,
+            ),
+            checkpoint_path=out,
+            goal_xy=self.goal_xy,
+        )
+        self.load_checkpoint(result.checkpoint)
+        self.set_task("avoid_obstacles")
+        self.message = (
+            f"обучен обход → {result.checkpoint.name} "
+            f"episodes={result.episodes} mean_return={result.mean_return:.3f}"
+        )
+        self._push_log(self.message)
+        return self.status()
+
+    def record_episode_video(
+        self,
+        path: Path | str | None = None,
+        *,
+        max_steps: int = 200,
+        every: int = 4,
+        width: int = 320,
+        height: int = 240,
+    ) -> DemoStatus:
+        """Прогнать эпизод и сохранить короткий GIF/MP4."""
+        if self.model is None or self.data is None:
+            self.message = "scene not loaded"
+            return self.status()
+        out = Path(path) if path is not None else Path("episode.gif")
+        self.restart()
+        self.sync_goal_marker()
+        self.start()
+        frames: list[np.ndarray] = []
+        renderer = None
+        look = (float(self.goal_xy[0]) * 0.4, 0.0, 0.7)
+        steps = 0
+        while steps < max_steps and self.running:
+            if not self.tick():
+                break
+            steps += 1
+            if steps % max(1, every) != 0 and self.running:
+                continue
+            rgb, renderer = render_frame(
+                self.model,
+                self.data,
+                width=width,
+                height=height,
+                lookat=look,
+                renderer=renderer,
+            )
+            frames.append(rgb)
+        if not frames:
+            # хотя бы один кадр в конце
+            rgb, _ = render_frame(
+                self.model, self.data, width=width, height=height, lookat=look
+            )
+            frames.append(rgb)
+        saved = write_episode_video(out, frames, fps=8.0)
+        self.message = (
+            f"видео → {saved} frames={len(frames)} status={self.episode_status}"
+        )
+        self._push_log(self.message)
+        return self.status()
 
     def capture_before_eval(self, max_steps: int | None = None) -> DemoStatus:
         """Базовый прогон (обычно zeros/hold) до загрузки политики."""
@@ -1140,15 +1237,19 @@ class DemoController:
         """Воспроизводимый эксперимент → артефакты в ``out_dir``."""
         from g1_demo.experiment import run_experiment
 
+        task = "avoid_obstacles" if self.task_name == "none" else self.task_name
         result = run_experiment(
             out_dir=out_dir,
             seed=self.seed if seed is None else int(seed),
             steps=self.steps_target if steps is None else int(steps),
-            task="stand_balance" if self.task_name == "none" else self.task_name,
+            task=task,
             checkpoint=checkpoint
             if checkpoint is not None
             else (self.checkpoint_path if self.checkpoint_path else None),
             scene=self.scene_path if self.model is not None else None,
+            goal_xy=self.goal_xy,
+            with_default_box=(task == "avoid_obstacles" and not self.props_layout.props),
+            record_video=True,
             ctrl=self,
         )
         self.message = (

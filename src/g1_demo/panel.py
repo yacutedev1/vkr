@@ -337,6 +337,16 @@ def _add_common_controls(dpg: Any, put: Any, *, embedded: bool = False) -> None:
             label="После (политика)",
             callback=lambda: put("run_after"),
         )
+    dpg.add_button(
+        label="Обучить обход (CPU)",
+        callback=lambda: put(
+            "train_avoid",
+            out=dpg.get_value("ckpt_path") or "avoid_obstacles_policy.npz",
+        ),
+    )
+    dpg.add_text(
+        "Обход: обучить → До (база) → загрузить чекпоинт → После (политика)."
+    )
 
     dpg.add_separator()
     dpg.add_text("Слайдеры суставов (группа → цели ctrl)")
@@ -373,7 +383,7 @@ def _add_common_controls(dpg: Any, put: Any, *, embedded: bool = False) -> None:
     )
 
     dpg.add_separator()
-    dpg.add_text("Эксперимент (сцена+seed+чекпоинт→отчёт)")
+    dpg.add_text("Эксперимент (props+цель+seed→отчёт+график+видео)")
     dpg.add_input_int(label="seed", default_value=0, tag="exp_seed", width=100)
     dpg.add_input_text(
         label="папка",
@@ -390,6 +400,17 @@ def _add_common_controls(dpg: Any, put: Any, *, embedded: bool = False) -> None:
             checkpoint=dpg.get_value("ckpt_path"),
             steps_target=int(dpg.get_value("steps_target")),
         ),
+    )
+    dpg.add_button(
+        label="Записать видео эпизода",
+        callback=lambda: put(
+            "record_video",
+            path=str(Path(dpg.get_value("exp_dir") or "experiment_out") / "episode.gif"),
+        ),
+    )
+    dpg.add_text(
+        "Эксперимент пишет config/metrics/summary, twin-отчёт, "
+        "trajectory_vs_goal.svg и episode.gif. Зелёный маркер на сцене — цель."
     )
 
     dpg.add_separator()
@@ -607,6 +628,16 @@ def run_embedded_app(
             ctrl.capture_before_eval()
         elif cmd == "run_after":
             ctrl.run_after_policy_eval()
+        elif cmd == "train_avoid":
+            ctrl.train_avoid_checkpoint(
+                out=payload.get("out", "avoid_obstacles_policy.npz"),
+                steps=int(payload.get("steps", 400)),
+            )
+        elif cmd == "record_video":
+            ctrl.record_episode_video(
+                payload.get("path", "episode.gif"),
+                max_steps=int(payload.get("max_steps", 200)),
+            )
         elif cmd == "run_experiment":
             ctrl.set_seed(int(payload.get("seed", 0)))
             if payload.get("steps_target") is not None:

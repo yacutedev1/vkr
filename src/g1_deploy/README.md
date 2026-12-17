@@ -8,7 +8,7 @@
 
 | Поле | Значение (G1 29 DOF) |
 |---|---|
-| `observation_dim` | 68 (29 qpos + 29 qvel + 4 quat + 3 gyro + 3 acc) |
+| `observation_dim` | 73 (29 qpos + 29 qvel + 4 quat + 3 gyro + 3 acc + 5 ray samples) |
 | `action_dim` | 29 (`ctrl` актуаторов 0..28) |
 | `control_hz` | обычно `1 / model.opt.timestep` (часто ~500 Hz) |
 

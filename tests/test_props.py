@@ -31,13 +31,16 @@ def test_compose_and_load_adds_bodies():
     xml = compose_scene_xml(layout)
     assert "prop_obstacle" in xml
     assert 'mocap="true"' in xml
+    assert "goal_marker" in xml
     model, data = load_scene_with_props(layout)
     assert model.nbody > empty_model.nbody
     assert model.nq == empty_model.nq  # mocap props — без новых qpos
-    assert model.nmocap == empty_model.nmocap + 1
+    assert model.nmocap == empty_model.nmocap + 1  # +prop; goal already in empty
     # geom существует
     gid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "prop_obstacle_geom")
     assert gid >= 0
+    bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "goal_marker")
+    assert bid >= 0
     mujoco.mj_forward(model, data)
 
 

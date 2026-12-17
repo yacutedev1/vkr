@@ -11,6 +11,7 @@ from .reinforce import (
     TrainConfig,
     eval_avoid_obstacles,
     eval_stand_balance,
+    train_avoid_obstacles,
     train_stand_balance,
 )
 
@@ -93,23 +94,48 @@ def build_parser() -> argparse.ArgumentParser:
         help="max_steps при --eval",
     )
     parser.add_argument(
-        "--eval-task",
+        "--task",
         choices=("stand_balance", "avoid_obstacles"),
         default="stand_balance",
+        help="задача обучения: стойка или обход",
+    )
+    parser.add_argument(
+        "--eval-task",
+        choices=("stand_balance", "avoid_obstacles"),
+        default=None,
         dest="eval_task",
-        help="задача при --eval (обход использует props-коробку)",
+        help="задача при --eval (по умолчанию = --task)",
+    )
+    parser.add_argument(
+        "--goal-x",
+        type=float,
+        default=2.0,
+        dest="goal_x",
+        help="цель X для avoid_obstacles",
+    )
+    parser.add_argument(
+        "--goal-y",
+        type=float,
+        default=0.0,
+        dest="goal_y",
+        help="цель Y для avoid_obstacles",
     )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    eval_task = args.eval_task or args.task
+    goal_xy = (float(args.goal_x), float(args.goal_y))
 
     if args.eval is not None:
         policy, meta = MlpPolicy.load(args.eval)
-        if args.eval_task == "avoid_obstacles":
+        if eval_task == "avoid_obstacles":
             ep_return, status, steps = eval_avoid_obstacles(
-                policy, max_steps=args.eval_steps, deterministic=True
+                policy,
+                max_steps=args.eval_steps,
+                deterministic=True,
+                goal_xy=goal_xy,
             )
         else:
             ep_return, status, steps = eval_stand_balance(
@@ -117,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         print(f"checkpoint={args.eval}")
         print(f"format={meta.get('format')}")
-        print(f"task={args.eval_task}")
+        print(f"task={eval_task}")
         print(f"status={status}")
         print(f"steps={steps}")
         print(f"return={ep_return:.4f}")
@@ -137,7 +163,16 @@ def main(argv: list[str] | None = None) -> int:
         action_scale=args.action_scale,
         seed=args.seed,
     )
-    result = train_stand_balance(cfg, checkpoint_path=args.out)
+    if args.task == "avoid_obstacles":
+        out = args.out
+        if out == Path("stand_balance_policy.npz"):
+            out = Path("avoid_obstacles_policy.npz")
+        result = train_avoid_obstacles(
+            cfg, checkpoint_path=out, goal_xy=goal_xy
+        )
+    else:
+        result = train_stand_balance(cfg, checkpoint_path=args.out)
+    print(f"task={args.task}")
     print(f"saved={result.checkpoint}")
     print(f"episodes={result.episodes}")
     print(f"env_steps={result.env_steps}")
