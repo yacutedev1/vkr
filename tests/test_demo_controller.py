@@ -85,6 +85,20 @@ def test_controller_restart_clears_episode_after_fall():
     assert started.episode_status == "running"
 
 
+def test_sim_speed_camera_and_manual_joints():
+    ctrl = DemoController()
+    ctrl.load()
+    assert ctrl.set_sim_speed(0.25).sim_speed == 0.25
+    assert ctrl.set_sim_speed(2.0).sim_speed == 2.0
+    assert ctrl.set_camera_preset("top").camera_preset == "top"
+    ctrl.set_joint_group("waist")
+    ctrl.set_joint_target(12, 0.15)
+    st = ctrl.apply_manual_targets()
+    assert st.policy == "manual"
+    assert ctrl.data is not None
+    assert abs(float(ctrl.data.ctrl[12]) - 0.15) < 1e-9
+
+
 def test_controller_replay_from_saved(tmp_path: Path):
     log = tmp_path / "ep.npz"
     ctrl = DemoController(log_path=log, mode="steps", steps_target=4)

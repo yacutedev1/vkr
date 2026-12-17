@@ -1,4 +1,4 @@
-"""Панель управления на dearpygui (кнопки + статус).
+"""Панель управления на dearpygui (кнопки + статус), интерфейс на русском.
 
 Может работать:
 - companion: шлёт команды в Queue (рядом с mujoco.viewer);
@@ -15,15 +15,25 @@ from typing import Any
 import mujoco
 import numpy as np
 
-from g1_demo.controller import DemoController, DemoStatus
+from g1_demo.camera import apply_camera_preset
+from g1_demo.controller import JOINT_GROUPS, DemoController, DemoStatus
 
-# Шрифт с кириллицей (иначе «Перезапуск» рисуется как «????»).
+# Шрифт с кириллицей (иначе русские подписи рисуются как «????»).
 _CYRILLIC_FONT_CANDIDATES = (
     Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
     Path("/usr/share/fonts/TTF/DejaVuSans.ttf"),
     Path("C:/Windows/Fonts/arial.ttf"),
     Path("C:/Windows/Fonts/segoeui.ttf"),
 )
+
+_STATUS_LABELS = {
+    "idle": "ожидание",
+    "running": "идёт",
+    "paused": "пауза",
+    "fallen": "ПАДЕНИЕ",
+    "max_steps": "лимит шагов",
+    "replay_done": "replay готов",
+}
 
 
 def _bind_cyrillic_font(dpg: Any) -> None:
@@ -32,32 +42,255 @@ def _bind_cyrillic_font(dpg: Any) -> None:
         if not path.is_file():
             continue
         with dpg.font_registry():
-            with dpg.font(str(path), 16) as font:
+            with dpg.font(str(path), 15) as font:
                 dpg.bind_font(font)
         return
 
 
 def _status_lines(st: DemoStatus) -> str:
     ckpt = st.checkpoint_path or "—"
-    return (
-        f"nq={st.nq}  nv={st.nv}  nu={st.nu}\n"
-        f"time={st.time:.4f}  steps={st.steps_done}"
-        f"{'' if st.mode == 'continuous' else f'/{st.steps_target}'}\n"
-        f"policy={st.policy}  mode={st.mode}  task={st.task}\n"
-        f"status={st.episode_status}  running={st.running}\n"
-        f"reward={st.last_reward:.4f}  return={st.episode_return:.4f}\n"
-        f"upright={st.upright:.3f}  height={st.height:.3f}\n"
-        f"log={st.log_path}\n"
-        f"ckpt={ckpt}\n"
-        f"{st.message}"
+    ep = _STATUS_LABELS.get(st.episode_status, st.episode_status)
+    fall = "ДА — ПАДЕНИЕ" if st.fallen else "нет"
+    lines = [
+        f"nq={st.nq}  nv={st.nv}  nu={st.nu}",
+        f"время={st.time:.4f}  шаги={st.steps_done}"
+        f"{'' if st.mode == 'continuous' else f'/{st.steps_target}'}",
+        f"политика={st.policy}  режим={st.mode}  задача={st.task}",
+        f"статус={ep}  running={st.running}  скорость={st.sim_speed}x",
+        f"падение: {fall}",
+        f"награда={st.last_reward:.4f}  return={st.episode_return:.4f}",
+        f"upright={st.upright:.3f}  высота={st.height:.3f}",
+        f"seed={st.seed}  камера={st.camera_preset}",
+        f"лог={st.log_path}",
+        f"чекпоинт={ckpt}",
+        "",
+        "— контракт sim↔real —",
+        st.contract_summary or "—",
+        "",
+        "— наблюдение —",
+        st.obs_preview or "—",
+        "",
+        "— политика до/после —",
+        st.policy_compare or "ещё не сравнивали",
+        "",
+        "— эксперимент —",
+        st.experiment_summary or (st.experiment_dir or "ещё не запускали"),
+        "",
+        st.message,
+    ]
+    return "\n".join(lines)
+
+
+def _empty_status() -> DemoStatus:
+    return DemoStatus(
+        loaded=False,
+        running=False,
+        nq=0,
+        nv=0,
+        nu=0,
+        time=0.0,
+        policy="zeros",
+        mode="continuous",
+        task="none",
+        steps_target=100,
+        steps_done=0,
+        last_reward=0.0,
+        episode_return=0.0,
+        episode_status="idle",
+        upright=0.0,
+        height=0.0,
+        log_path="demo_run.npz",
+        scene_path="",
+        checkpoint_path="",
+        message="",
     )
+
+
+def _add_common_controls(dpg: Any, put: Any, *, embedded: bool = False) -> None:
+    """Общие секции панели (русский UI)."""
+    dpg.add_text("Сцена / симуляция")
+    with dpg.group(horizontal=True):
+        dpg.add_button(label="Загрузить сцену", callback=lambda: put("load"))
+        dpg.add_button(label="Перезапуск", callback=lambda: put("restart"))
+    with dpg.group(horizontal=True):
+        dpg.add_button(label="Старт", callback=lambda: put("start"))
+        dpg.add_button(label="Пауза", callback=lambda: put("pause"))
+        dpg.add_button(label="Шаг", callback=lambda: put("step_once"))
+
+    dpg.add_separator()
+    dpg.add_text("Скорость симуляции")
+    with dpg.group(horizontal=True):
+        dpg.add_button(label="0.25×", callback=lambda: put("set_sim_speed", speed=0.25))
+        dpg.add_button(label="1×", callback=lambda: put("set_sim_speed", speed=1.0))
+        dpg.add_button(label="2×", callback=lambda: put("set_sim_speed", speed=2.0))
+
+    dpg.add_separator()
+    dpg.add_text("Камера")
+    with dpg.group(horizontal=True):
+        dpg.add_button(
+            label="По умолч.",
+            callback=lambda: put("set_camera", preset="default"),
+        )
+        dpg.add_button(label="Спереди", callback=lambda: put("set_camera", preset="front"))
+        dpg.add_button(label="Сбоку", callback=lambda: put("set_camera", preset="side"))
+        dpg.add_button(label="Сверху", callback=lambda: put("set_camera", preset="top"))
+
+    dpg.add_separator()
+    dpg.add_text("Режим прогона")
+    with dpg.group(horizontal=True):
+        dpg.add_button(
+            label="Непрерывно",
+            callback=lambda: put("set_mode", mode="continuous"),
+        )
+        dpg.add_button(
+            label="Шаги",
+            callback=lambda: put("set_mode", mode="steps"),
+        )
+    dpg.add_input_int(
+        label="лимит шагов",
+        default_value=100,
+        min_value=0,
+        max_value=1_000_000,
+        tag="steps_target",
+        width=120,
+        callback=lambda: put(
+            "set_mode",
+            mode="steps",
+            steps_target=int(dpg.get_value("steps_target")),
+        ),
+    )
+
+    dpg.add_separator()
+    dpg.add_text("Задача (MVP)")
+    with dpg.group(horizontal=True):
+        dpg.add_button(label="нет", callback=lambda: put("set_task", task="none"))
+        dpg.add_button(
+            label="стойка",
+            callback=lambda: put("set_task", task="stand_balance"),
+        )
+
+    dpg.add_separator()
+    dpg.add_text("Политика")
+    with dpg.group(horizontal=True):
+        dpg.add_button(label="нули", callback=lambda: put("set_policy", policy="zeros"))
+        dpg.add_button(label="hold", callback=lambda: put("set_policy", policy="hold"))
+        dpg.add_button(label="mlp", callback=lambda: put("set_policy", policy="mlp"))
+        dpg.add_button(
+            label="ручная",
+            callback=lambda: put("set_policy", policy="manual"),
+        )
+    dpg.add_input_text(
+        label="чекпоинт",
+        default_value="stand_balance_policy.npz",
+        tag="ckpt_path",
+        width=220,
+    )
+    dpg.add_button(
+        label="Загрузить чекпоинт",
+        callback=lambda: put("load_checkpoint", path=dpg.get_value("ckpt_path")),
+    )
+    with dpg.group(horizontal=True):
+        dpg.add_button(
+            label="До (база)",
+            callback=lambda: put("capture_before"),
+        )
+        dpg.add_button(
+            label="После (политика)",
+            callback=lambda: put("run_after"),
+        )
+
+    dpg.add_separator()
+    dpg.add_text("Слайдеры суставов (группа → цели ctrl)")
+    with dpg.group(horizontal=True):
+        for gname, label in (
+            ("left_leg", "нога L"),
+            ("right_leg", "нога R"),
+            ("waist", "талия"),
+            ("left_arm", "рука L"),
+            ("right_arm", "рука R"),
+        ):
+            dpg.add_button(
+                label=label,
+                callback=lambda s=gname: put("set_joint_group", group=s),
+            )
+    # До 7 слайдеров на группу; индексы обновляются командой sync из статуса.
+    for i in range(7):
+        dpg.add_slider_float(
+            label=f"сустав[{i}]",
+            default_value=0.0,
+            min_value=-1.0,
+            max_value=1.0,
+            tag=f"joint_slider_{i}",
+            width=180,
+            callback=lambda sender, app_data, user_data=i: put(
+                "set_joint_slider",
+                slot=user_data,
+                value=float(app_data),
+            ),
+        )
+    dpg.add_button(
+        label="Применить цели (пауза/ручная)",
+        callback=lambda: put("apply_manual"),
+    )
+
+    dpg.add_separator()
+    dpg.add_text("Эксперимент (сцена+seed+чекпоинт→отчёт)")
+    dpg.add_input_int(label="seed", default_value=0, tag="exp_seed", width=100)
+    dpg.add_input_text(
+        label="папка",
+        default_value="experiment_out",
+        tag="exp_dir",
+        width=200,
+    )
+    dpg.add_button(
+        label="Запустить эксперимент",
+        callback=lambda: put(
+            "run_experiment",
+            out_dir=dpg.get_value("exp_dir"),
+            seed=int(dpg.get_value("exp_seed")),
+            checkpoint=dpg.get_value("ckpt_path"),
+            steps_target=int(dpg.get_value("steps_target")),
+        ),
+    )
+
+    dpg.add_separator()
+    dpg.add_text("Журнал RunLog")
+    dpg.add_input_text(
+        label="путь",
+        default_value="demo_run.npz",
+        tag="log_path",
+        width=220,
+    )
+    with dpg.group(horizontal=True):
+        dpg.add_button(
+            label="Сохранить NPZ",
+            callback=lambda: put("save", path=dpg.get_value("log_path")),
+        )
+        dpg.add_button(
+            label="Replay",
+            callback=lambda: put("replay", path=dpg.get_value("log_path")),
+        )
+        if not embedded:
+            dpg.add_button(
+                label="Сравнить replay",
+                callback=lambda: put("compare", path=dpg.get_value("log_path")),
+            )
+    if embedded:
+        dpg.add_button(
+            label="Сравнить replay",
+            callback=lambda: put("compare", path=dpg.get_value("log_path")),
+        )
+
+    dpg.add_separator()
+    dpg.add_text("Статус")
+    dpg.add_text(_status_lines(_empty_status()), tag="status_text")
 
 
 def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
     """Отдельный процесс: кнопки → cmd_q, статус ← status_q."""
     import dearpygui.dearpygui as dpg
 
-    latest = {"text": "waiting for viewer…"}
+    latest = {"text": "ожидание viewer…", "group": "left_leg"}
 
     def put(cmd: str, **payload: Any) -> None:
         cmd_q.put({"cmd": cmd, **payload})
@@ -68,6 +301,7 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
                 st = status_q.get_nowait()
                 if isinstance(st, DemoStatus):
                     latest["text"] = _status_lines(st)
+                    latest["group"] = st.joint_group
                 elif isinstance(st, dict) and "text" in st:
                     latest["text"] = str(st["text"])
         except Exception:
@@ -77,129 +311,15 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
 
     dpg.create_context()
     _bind_cyrillic_font(dpg)
-    dpg.create_viewport(title="G1 Demo Controls", width=420, height=560)
-    with dpg.window(label="G1 29 DOF", tag="root", width=400, height=540):
-        dpg.add_text("Scene / sim")
-        with dpg.group(horizontal=True):
-            dpg.add_button(label="Load scene", callback=lambda: put("load"))
-            dpg.add_button(
-                label="Restart / Перезапуск",
-                callback=lambda: put("restart"),
+    dpg.create_viewport(title="Управление демо G1", width=460, height=900)
+    with dpg.window(label="G1 29 DOF", tag="root", width=440, height=880):
+        with dpg.child_window(width=420, height=860):
+            _add_common_controls(dpg, put, embedded=False)
+            dpg.add_separator()
+            dpg.add_text(
+                "Клавиши viewer: Пробел Старт/Пауза | R Перезапуск | S Сохранить | "
+                "L Replay | M Сравнить | . Шаг | C Непрерывно"
             )
-        with dpg.group(horizontal=True):
-            dpg.add_button(label="Start", callback=lambda: put("start"))
-            dpg.add_button(label="Pause", callback=lambda: put("pause"))
-            dpg.add_button(label="Step", callback=lambda: put("step_once"))
-        dpg.add_separator()
-        dpg.add_text("Run mode")
-        with dpg.group(horizontal=True):
-            dpg.add_button(
-                label="Continuous",
-                callback=lambda: put("set_mode", mode="continuous"),
-            )
-            dpg.add_button(
-                label="Steps",
-                callback=lambda: put("set_mode", mode="steps"),
-            )
-        dpg.add_input_int(
-            label="steps_target",
-            default_value=100,
-            min_value=0,
-            max_value=1_000_000,
-            tag="steps_target",
-            width=120,
-            callback=lambda: put(
-                "set_mode",
-                mode="steps",
-                steps_target=int(dpg.get_value("steps_target")),
-            ),
-        )
-        dpg.add_separator()
-        dpg.add_text("Task (MVP)")
-        with dpg.group(horizontal=True):
-            dpg.add_button(
-                label="none",
-                callback=lambda: put("set_task", task="none"),
-            )
-            dpg.add_button(
-                label="stand_balance",
-                callback=lambda: put("set_task", task="stand_balance"),
-            )
-        dpg.add_separator()
-        dpg.add_text("Policy")
-        with dpg.group(horizontal=True):
-            dpg.add_button(
-                label="zeros",
-                callback=lambda: put("set_policy", policy="zeros"),
-            )
-            dpg.add_button(
-                label="hold",
-                callback=lambda: put("set_policy", policy="hold"),
-            )
-            dpg.add_button(
-                label="mlp",
-                callback=lambda: put("set_policy", policy="mlp"),
-            )
-        dpg.add_input_text(
-            label="checkpoint",
-            default_value="stand_balance_policy.npz",
-            tag="ckpt_path",
-            width=220,
-        )
-        dpg.add_button(
-            label="Load checkpoint",
-            callback=lambda: put("load_checkpoint", path=dpg.get_value("ckpt_path")),
-        )
-        dpg.add_separator()
-        dpg.add_text("RunLog")
-        dpg.add_input_text(
-            label="path",
-            default_value="demo_run.npz",
-            tag="log_path",
-            width=220,
-        )
-        with dpg.group(horizontal=True):
-            dpg.add_button(
-                label="Save NPZ",
-                callback=lambda: put("save", path=dpg.get_value("log_path")),
-            )
-            dpg.add_button(
-                label="Replay",
-                callback=lambda: put("replay", path=dpg.get_value("log_path")),
-            )
-            dpg.add_button(
-                label="Compare replay",
-                callback=lambda: put("compare", path=dpg.get_value("log_path")),
-            )
-        dpg.add_separator()
-        dpg.add_text("Status")
-        dpg.add_text(_status_lines(DemoStatus(
-            loaded=False,
-            running=False,
-            nq=0,
-            nv=0,
-            nu=0,
-            time=0.0,
-            policy="zeros",
-            mode="continuous",
-            task="none",
-            steps_target=100,
-            steps_done=0,
-            last_reward=0.0,
-            episode_return=0.0,
-            episode_status="idle",
-            upright=0.0,
-            height=0.0,
-            log_path="demo_run.npz",
-            scene_path="",
-            checkpoint_path="",
-            message="",
-        )), tag="status_text")
-        dpg.add_separator()
-        dpg.add_text(
-            "Viewer keys: Space Start/Pause | R Restart | S Save | "
-            "L Replay | M Compare | . Step | C Continuous | B stand_balance | N none"
-        )
 
     dpg.setup_dearpygui()
     dpg.show_viewport()
@@ -226,7 +346,7 @@ def run_embedded_app(
     """Одно окно dearpygui: live-кадр MuJoCo + кнопки (без native viewer)."""
     import dearpygui.dearpygui as dpg
 
-    init_policy = "zeros" if policy == "mlp" else policy
+    init_policy = "zeros" if policy in ("mlp", "manual") else policy
     ctrl = DemoController(
         log_path=log_path,
         policy=init_policy,  # type: ignore[arg-type]
@@ -246,10 +366,7 @@ def run_embedded_app(
     renderer = mujoco.Renderer(ctrl.model, height=img_h, width=img_w)
     cam = mujoco.MjvCamera()
     mujoco.mjv_defaultCamera(cam)
-    cam.azimuth = 135.0
-    cam.elevation = -20.0
-    cam.distance = 3.5
-    cam.lookat[:] = [0.0, 0.0, 0.8]
+    apply_camera_preset(cam, ctrl.camera_preset)
 
     texture_data = np.zeros((img_h, img_w, 4), dtype=np.float32)
 
@@ -260,7 +377,6 @@ def run_embedded_app(
         texture_data[..., :3] = rgb.astype(np.float32) / 255.0
         texture_data[..., 3] = 1.0
         if dpg.does_item_exist("scene_tex"):
-            # contiguous float32 buffer — без .tolist() (иначе UI зависает)
             dpg.set_value("scene_tex", texture_data)
 
     def refresh_labels() -> None:
@@ -268,66 +384,67 @@ def run_embedded_app(
         if dpg.does_item_exist("status_text"):
             dpg.set_value("status_text", _status_lines(st))
 
-    def on_load() -> None:
-        ctrl.load()
+    def dispatch(cmd: str, **payload: Any) -> None:
+        if cmd == "load":
+            ctrl.load()
+        elif cmd in ("restart", "reset"):
+            ctrl.restart()
+        elif cmd == "start":
+            ctrl.start()
+        elif cmd == "pause":
+            ctrl.pause()
+        elif cmd == "step_once":
+            ctrl.step_once()
+        elif cmd == "set_mode":
+            ctrl.set_mode(payload.get("mode", ctrl.mode), steps_target=payload.get("steps_target"))
+        elif cmd == "set_policy":
+            ctrl.set_policy(payload.get("policy", ctrl.policy))
+        elif cmd == "set_task":
+            ctrl.set_task(payload.get("task", ctrl.task_name))
+        elif cmd == "load_checkpoint":
+            path = payload.get("path")
+            if path:
+                ctrl.load_checkpoint(path)
+        elif cmd == "save":
+            path = payload.get("path")
+            if path:
+                ctrl.log_path = Path(path)
+            ctrl.save_runlog()
+        elif cmd == "replay":
+            ctrl.replay_file(payload.get("path"), apply_now=False)
+        elif cmd == "compare":
+            ctrl.compare_replay(payload.get("path"))
+        elif cmd == "set_sim_speed":
+            ctrl.set_sim_speed(float(payload.get("speed", 1.0)))
+        elif cmd == "set_camera":
+            preset = payload.get("preset", "default")
+            ctrl.set_camera_preset(preset)
+            apply_camera_preset(cam, preset)
+        elif cmd == "set_joint_group":
+            ctrl.set_joint_group(str(payload.get("group", "left_leg")))
+        elif cmd == "set_joint_slider":
+            slot = int(payload.get("slot", 0))
+            start, end = JOINT_GROUPS[ctrl.joint_group]
+            idx = start + slot
+            if idx < end:
+                ctrl.set_joint_target(idx, float(payload.get("value", 0.0)))
+        elif cmd == "apply_manual":
+            ctrl.apply_manual_targets()
+        elif cmd == "capture_before":
+            ctrl.capture_before_eval()
+        elif cmd == "run_after":
+            ctrl.run_after_policy_eval()
+        elif cmd == "run_experiment":
+            ctrl.set_seed(int(payload.get("seed", 0)))
+            if payload.get("steps_target") is not None:
+                ctrl.set_mode("steps", steps_target=int(payload["steps_target"]))
+            ckpt = payload.get("checkpoint")
+            ctrl.run_experiment(
+                out_dir=payload.get("out_dir", "experiment_out"),
+                checkpoint=ckpt if ckpt else None,
+            )
         refresh_labels()
-
-    def on_restart() -> None:
-        ctrl.restart()
-        refresh_labels()
-
-    def on_start() -> None:
-        ctrl.start()
-        refresh_labels()
-
-    def on_pause() -> None:
-        ctrl.pause()
-        refresh_labels()
-
-    def on_step() -> None:
-        ctrl.step_once()
-        refresh_labels()
-
-    def on_continuous() -> None:
-        ctrl.set_mode("continuous")
-        refresh_labels()
-
-    def on_steps() -> None:
-        n = int(dpg.get_value("steps_target"))
-        ctrl.set_mode("steps", steps_target=n)
-        refresh_labels()
-
-    def on_zeros() -> None:
-        ctrl.set_policy("zeros")
-        refresh_labels()
-
-    def on_hold() -> None:
-        ctrl.set_policy("hold")
-        refresh_labels()
-
-    def on_task_none() -> None:
-        ctrl.set_task("none")
-        refresh_labels()
-
-    def on_task_stand() -> None:
-        ctrl.set_task("stand_balance")
-        refresh_labels()
-
-    def on_save() -> None:
-        path = dpg.get_value("log_path")
-        ctrl.log_path = Path(path)
-        ctrl.save_runlog(path)
-        refresh_labels()
-
-    def on_replay() -> None:
-        path = dpg.get_value("log_path")
-        ctrl.replay_file(path, apply_now=False)
-        refresh_labels()
-
-    def on_compare() -> None:
-        path = dpg.get_value("log_path")
-        ctrl.compare_replay(path)
-        refresh_labels()
+        sync_texture()
 
     dpg.create_context()
     _bind_cyrillic_font(dpg)
@@ -340,60 +457,13 @@ def run_embedded_app(
             tag="scene_tex",
         )
 
-    dpg.create_viewport(title="G1 Visual Demo", width=img_w + 360, height=img_h + 40)
-    with dpg.window(label="G1 Visual Demo", tag="root"):
+    dpg.create_viewport(title="Визуальное демо G1", width=img_w + 420, height=max(img_h + 40, 900))
+    with dpg.window(label="Визуальное демо G1", tag="root"):
         with dpg.group(horizontal=True):
             dpg.add_image("scene_tex")
-            with dpg.child_window(width=340, height=img_h):
-                dpg.add_text("G1 29 DOF demo")
-                with dpg.group(horizontal=True):
-                    dpg.add_button(label="Load scene", callback=lambda: on_load())
-                    dpg.add_button(
-                        label="Restart / Перезапуск",
-                        callback=lambda: on_restart(),
-                    )
-                with dpg.group(horizontal=True):
-                    dpg.add_button(label="Start", callback=lambda: on_start())
-                    dpg.add_button(label="Pause", callback=lambda: on_pause())
-                    dpg.add_button(label="Step", callback=lambda: on_step())
-                dpg.add_separator()
-                with dpg.group(horizontal=True):
-                    dpg.add_button(label="Continuous", callback=lambda: on_continuous())
-                    dpg.add_button(label="Steps", callback=lambda: on_steps())
-                dpg.add_input_int(
-                    label="steps_target",
-                    default_value=steps_target,
-                    tag="steps_target",
-                    width=120,
-                )
-                dpg.add_separator()
-                dpg.add_text("Task")
-                with dpg.group(horizontal=True):
-                    dpg.add_button(label="none", callback=lambda: on_task_none())
-                    dpg.add_button(
-                        label="stand_balance",
-                        callback=lambda: on_task_stand(),
-                    )
-                dpg.add_separator()
-                with dpg.group(horizontal=True):
-                    dpg.add_button(label="zeros", callback=lambda: on_zeros())
-                    dpg.add_button(label="hold", callback=lambda: on_hold())
-                dpg.add_separator()
-                dpg.add_input_text(
-                    label="log",
-                    default_value=str(log_path),
-                    tag="log_path",
-                    width=200,
-                )
-                with dpg.group(horizontal=True):
-                    dpg.add_button(label="Save NPZ", callback=lambda: on_save())
-                    dpg.add_button(label="Replay", callback=lambda: on_replay())
-                dpg.add_button(
-                    label="Compare replay",
-                    callback=lambda: on_compare(),
-                )
-                dpg.add_separator()
-                dpg.add_text("", tag="status_text")
+            with dpg.child_window(width=400, height=max(img_h, 860)):
+                dpg.add_text("Демо G1 29 DOF")
+                _add_common_controls(dpg, dispatch, embedded=True)
 
     dpg.setup_dearpygui()
     dpg.show_viewport()
@@ -404,9 +474,8 @@ def run_embedded_app(
     last = time.time()
     while dpg.is_dearpygui_running():
         now = time.time()
-        # realtime-ish: столько шагов, сколько прошло wall-time
         if ctrl.model is not None and ctrl.running:
-            dt = float(ctrl.model.opt.timestep)
+            dt = float(ctrl.model.opt.timestep) / max(ctrl.sim_speed, 1e-6)
             while last + dt <= now:
                 if not ctrl.tick():
                     break

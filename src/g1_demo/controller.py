@@ -13,9 +13,11 @@ import mujoco
 import numpy as np
 
 from g1_assets import SCENE_XML
+from g1_demo.camera import CAMERA_PRESETS, CameraPreset
 from g1_sim.episode import reset_episode
 from g1_sim.sim import load_scene, step
 from g1_task import StandBalance, TaskContract
+from g1_task.contract import ACTION_DIM
 from g1_train import MlpPolicy
 from g1_twin import (
     DiscrepancyMetrics,
@@ -26,10 +28,17 @@ from g1_twin import (
     save_run,
 )
 
-PolicyName = Literal["zeros", "hold", "mlp"]
+PolicyName = Literal["zeros", "hold", "mlp", "manual"]
 RunMode = Literal["continuous", "steps"]
 TaskName = Literal["none", "stand_balance"]
 EpisodeUIStatus = Literal["idle", "running", "paused", "fallen", "max_steps", "replay_done"]
+JOINT_GROUPS: dict[str, tuple[int, int]] = {
+    "left_leg": (0, 6),
+    "right_leg": (6, 12),
+    "waist": (12, 15),
+    "left_arm": (15, 22),
+    "right_arm": (22, 29),
+}
 
 
 @dataclass(frozen=True)
@@ -56,6 +65,23 @@ class DemoStatus:
     scene_path: str
     checkpoint_path: str
     message: str = ""
+    sim_speed: float = 1.0
+    seed: int = 0
+    control_hz: float = 0.0
+    observation_dim: int = 0
+    action_dim: int = 0
+    fallen: bool = False
+    camera_preset: str = "default"
+    obs_preview: str = ""
+    contract_summary: str = ""
+    before_return: float = 0.0
+    before_status: str = ""
+    after_return: float = 0.0
+    after_status: str = ""
+    policy_compare: str = ""
+    experiment_dir: str = ""
+    experiment_summary: str = ""
+    joint_group: str = "left_leg"
 
 
 class DemoController:
@@ -102,6 +128,20 @@ class DemoController:
         self._replay_index = 0
         self.last_compare_metrics: DiscrepancyMetrics | None = None
         self.last_compare_report: dict[str, Any] | None = None
+        self.seed = 0
+        self.sim_speed = 1.0
+        self.camera_preset: CameraPreset = "default"
+        self.joint_group = "left_leg"
+        self.joint_targets = np.zeros(ACTION_DIM, dtype=float)
+        self.before_return = 0.0
+        self.before_status = ""
+        self.before_steps = 0
+        self.after_return = 0.0
+        self.after_status = ""
+        self.after_steps = 0
+        self.policy_compare = ""
+        self.last_experiment_dir = ""
+        self.last_experiment_summary = ""
 
     def _ensure_task(self) -> None:
         if self.model is None or self.contract is None:
@@ -146,6 +186,7 @@ class DemoController:
             return self.status()
         reset_episode(self.model, self.data)
         self._hold_ctrl = np.array(self.data.ctrl, dtype=float, copy=True)
+        self.joint_targets = np.array(self.data.ctrl, dtype=float, copy=True)
         self._initial_qpos = np.array(self.data.qpos, dtype=float, copy=True)
         self._initial_qvel = np.array(self.data.qvel, dtype=float, copy=True)
         self._commands.clear()
@@ -166,14 +207,77 @@ class DemoController:
         return self.status()
 
     def set_policy(self, policy: PolicyName) -> DemoStatus:
-        if policy not in ("zeros", "hold", "mlp"):
+        if policy not in ("zeros", "hold", "mlp", "manual"):
             raise ValueError(f"unknown policy {policy!r}")
         if policy == "mlp" and self.mlp_policy is None:
             raise ValueError("mlp policy requires load_checkpoint() first")
         self.policy = policy
         if self.data is not None:
             self._hold_ctrl = np.array(self.data.ctrl, dtype=float, copy=True)
+            if policy == "manual":
+                self.joint_targets = np.array(self.data.ctrl, dtype=float, copy=True)
         self.message = f"policy={policy}"
+        return self.status()
+
+    def set_seed(self, seed: int) -> DemoStatus:
+        self.seed = int(seed)
+        np.random.seed(self.seed)
+        self.message = f"seed={self.seed}"
+        return self.status()
+
+    def set_sim_speed(self, speed: float) -> DemoStatus:
+        allowed = (0.25, 1.0, 2.0)
+        value = float(speed)
+        if value not in allowed:
+            raise ValueError(f"sim_speed must be one of {allowed}, got {speed!r}")
+        self.sim_speed = value
+        self.message = f"sim_speed={self.sim_speed}x"
+        return self.status()
+
+    def set_camera_preset(self, preset: CameraPreset) -> DemoStatus:
+        if preset not in CAMERA_PRESETS:
+            raise ValueError(f"unknown camera preset {preset!r}")
+        self.camera_preset = preset
+        self.message = f"camera={preset}"
+        return self.status()
+
+    def set_joint_group(self, group: str) -> DemoStatus:
+        if group not in JOINT_GROUPS:
+            raise ValueError(f"unknown joint group {group!r}")
+        self.joint_group = group
+        self.message = f"joint_group={group}"
+        return self.status()
+
+    def set_joint_target(self, index: int, value: float) -> DemoStatus:
+        if self.model is None:
+            self.message = "scene not loaded"
+            return self.status()
+        idx = int(index)
+        if idx < 0 or idx >= self.model.nu:
+            raise ValueError(f"joint index {idx} out of range")
+        self.joint_targets[idx] = float(value)
+        self.message = f"joint[{idx}]={value:.3f}"
+        return self.status()
+
+    def set_joint_targets(self, values: np.ndarray | list[float]) -> DemoStatus:
+        arr = np.asarray(values, dtype=float)
+        if arr.shape != (ACTION_DIM,):
+            raise ValueError(f"joint targets shape {arr.shape} != ({ACTION_DIM},)")
+        self.joint_targets = arr.copy()
+        self.message = "joint targets updated"
+        return self.status()
+
+    def apply_manual_targets(self) -> DemoStatus:
+        """Записать текущие joint targets в ``data.ctrl`` (пауза / manual)."""
+        if self.model is None or self.data is None:
+            self.message = "scene not loaded"
+            return self.status()
+        self.data.ctrl[:] = self.joint_targets
+        mujoco.mj_forward(self.model, self.data)
+        self.policy = "manual"
+        self._hold_ctrl = np.array(self.joint_targets, dtype=float, copy=True)
+        self._sync_metrics_from_data()
+        self.message = "manual targets applied"
         return self.status()
 
     def load_checkpoint(self, path: Path | str) -> DemoStatus:
@@ -244,6 +348,8 @@ class DemoController:
         if self.policy == "hold":
             assert self._hold_ctrl is not None
             return np.asarray(self._hold_ctrl, dtype=float)
+        if self.policy == "manual":
+            return np.asarray(self.joint_targets, dtype=float)
         return np.zeros(self.model.nu, dtype=float)
 
     def tick(self) -> bool:
@@ -461,8 +567,102 @@ class DemoController:
             return ""
         return format_text_report(self.last_compare_report)
 
+    def contract_summary_text(self) -> str:
+        if self.model is None or self.contract is None:
+            return "контракт: сцена не загружена"
+        hz = 1.0 / float(self.model.opt.timestep)
+        return (
+            f"obs_dim={self.contract.observation_dim}  "
+            f"action_dim={self.contract.action_dim}\n"
+            f"control_hz={hz:.3f}  dt={float(self.model.opt.timestep):.6f}\n"
+            f"joints=0..{self.contract.action_dim - 1} (g1_29dof)"
+        )
+
+    def obs_preview_text(self) -> str:
+        if self.data is None or self.contract is None:
+            return "obs: —"
+        obs = self.contract.observe(self.data)
+        vec = obs.as_vector()
+        head = " ".join(f"{x:.2f}" for x in vec[:8])
+        return (
+            f"obs[{len(vec)}]: [{head} …]\n"
+            f"imu_quat={np.array2string(obs.imu_quat, precision=2)}\n"
+            f"gyro={np.array2string(obs.imu_gyro, precision=2)} "
+            f"acc={np.array2string(obs.imu_acc, precision=2)}"
+        )
+
+    def capture_before_eval(self, max_steps: int | None = None) -> DemoStatus:
+        """Базовый прогон (обычно zeros/hold) до загрузки политики."""
+        if self.policy == "mlp":
+            self.set_policy("zeros")
+        st = self.run_eval(max_steps=max_steps)
+        self.before_return = float(st.episode_return)
+        self.before_status = str(st.episode_status)
+        self.before_steps = int(st.steps_done)
+        self.policy_compare = (
+            f"до: return={self.before_return:.4f} status={self.before_status} "
+            f"steps={self.before_steps}"
+        )
+        self.message = f"before captured: {self.policy_compare}"
+        return self.status()
+
+    def run_after_policy_eval(self, max_steps: int | None = None) -> DemoStatus:
+        """Прогон с текущей политикой (mlp) и сравнение с «до»."""
+        if self.mlp_policy is not None and self.policy != "mlp":
+            self.set_policy("mlp")
+        st = self.run_eval(max_steps=max_steps)
+        self.after_return = float(st.episode_return)
+        self.after_status = str(st.episode_status)
+        self.after_steps = int(st.steps_done)
+        delta = self.after_return - self.before_return
+        self.policy_compare = (
+            f"до: return={self.before_return:.4f} ({self.before_status}, "
+            f"{self.before_steps} шаг.) | "
+            f"после: return={self.after_return:.4f} ({self.after_status}, "
+            f"{self.after_steps} шаг.) | Δreturn={delta:+.4f}"
+        )
+        self.message = self.policy_compare
+        return self.status()
+
+    def run_experiment(
+        self,
+        *,
+        out_dir: Path | str = Path("experiment_out"),
+        seed: int | None = None,
+        steps: int | None = None,
+        checkpoint: Path | str | None = None,
+    ) -> DemoStatus:
+        """Воспроизводимый эксперимент → артефакты в ``out_dir``."""
+        from g1_demo.experiment import run_experiment
+
+        result = run_experiment(
+            out_dir=out_dir,
+            seed=self.seed if seed is None else int(seed),
+            steps=self.steps_target if steps is None else int(steps),
+            task="stand_balance" if self.task_name == "none" else self.task_name,
+            checkpoint=checkpoint
+            if checkpoint is not None
+            else (self.checkpoint_path if self.checkpoint_path else None),
+            scene=self.scene_path if self.model is not None else None,
+            ctrl=self,
+        )
+        self.message = (
+            f"эксперимент → {result.out_dir} "
+            f"status={result.status.episode_status} "
+            f"return={result.status.episode_return:.4f}"
+        )
+        return self.status()
+
     def status(self) -> DemoStatus:
         loaded = self.model is not None and self.data is not None
+        hz = 0.0
+        obs_dim = 0
+        act_dim = 0
+        if self.model is not None:
+            hz = 1.0 / float(self.model.opt.timestep)
+        if self.contract is not None:
+            obs_dim = int(self.contract.observation_dim)
+            act_dim = int(self.contract.action_dim)
         return DemoStatus(
             loaded=loaded,
             running=self.running,
@@ -484,6 +684,23 @@ class DemoController:
             scene_path=str(self.scene_path),
             checkpoint_path=str(self.checkpoint_path) if self.checkpoint_path else "",
             message=self.message,
+            sim_speed=float(self.sim_speed),
+            seed=int(self.seed),
+            control_hz=float(hz),
+            observation_dim=obs_dim,
+            action_dim=act_dim,
+            fallen=self.episode_status == "fallen",
+            camera_preset=str(self.camera_preset),
+            obs_preview=self.obs_preview_text() if loaded else "",
+            contract_summary=self.contract_summary_text() if loaded else "",
+            before_return=float(self.before_return),
+            before_status=str(self.before_status),
+            after_return=float(self.after_return),
+            after_status=str(self.after_status),
+            policy_compare=str(self.policy_compare),
+            experiment_dir=str(self.last_experiment_dir),
+            experiment_summary=str(self.last_experiment_summary),
+            joint_group=str(self.joint_group),
         )
 
     def run_eval(self, max_steps: int | None = None) -> DemoStatus:

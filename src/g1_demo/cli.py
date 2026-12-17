@@ -18,14 +18,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mode",
-        choices=("native", "embedded", "snapshot", "eval"),
+        choices=("native", "embedded", "snapshot", "eval", "experiment"),
         default="native",
         help=(
             "native: mujoco.viewer + панель; "
             "embedded: одно окно dearpygui с кадром; "
             "snapshot: offscreen PNG без GUI; "
-            "eval: headless прогон политики, печать return"
+            "eval: headless прогон политики, печать return; "
+            "experiment: воспроизводимый прогон → config/metrics/twin-отчёт"
         ),
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=0,
+        help="seed для --mode experiment / eval",
+    )
+    parser.add_argument(
+        "--experiment-dir",
+        type=Path,
+        default=Path("experiment_out"),
+        help="папка артефактов для --mode experiment",
     )
     parser.add_argument(
         "--no-panel",
@@ -101,6 +114,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"saved={path}")
         return 0
 
+    if args.mode == "experiment":
+        from g1_demo.experiment import run_experiment
+
+        task = args.task if args.task != "none" else "stand_balance"
+        result = run_experiment(
+            out_dir=args.experiment_dir,
+            seed=args.seed,
+            steps=args.steps,
+            task=task,
+            checkpoint=args.checkpoint,
+        )
+        print(result.summary_text)
+        print(f"out_dir={result.out_dir}")
+        return 0
+
     if args.mode == "eval":
         from g1_demo.controller import DemoController
 
@@ -112,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
             task=task,
             steps_target=args.steps,
         )
+        ctrl.set_seed(args.seed)
         ctrl.load()
         if args.checkpoint is not None:
             ctrl.load_checkpoint(args.checkpoint)
@@ -127,6 +156,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"return={st.episode_return:.4f}")
         print(f"upright={st.upright:.4f}")
         print(f"height={st.height:.4f}")
+        print(f"obs_dim={st.observation_dim} action_dim={st.action_dim} hz={st.control_hz:.1f}")
         return 0
 
     if args.mode == "embedded":
