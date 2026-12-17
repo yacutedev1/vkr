@@ -133,6 +133,12 @@ python3 -m g1_demo
 
 Задача **обход** (`avoid_obstacles`): waypoint (goal_x/y), награда за прогресс к цели, штраф за контакт с props, конец — успех / падение / лимит шагов. В панели: «обход» + «Задать цель». Eval: `g1-demo --mode eval --task avoid_obstacles` или `g1-train --eval ckpt.npz --eval-task avoid_obstacles`.
 
+**Стойка:** «стойка» включает политику `stand` (PD+assist) или автозагрузку MLP. `нули`/`hold` роняют G1 (~500 шагов) — ожидаемо для motor-актуаторов.
+
+**Props вручную:** «Сдвиг ВКЛ» + стрелки (native) или drag по кадру (embedded) → «Применить к физике».
+
+**Логи:** «Сохранить лог» / «Копировать лог».
+
 После установки пакета: `g1-sim --steps 10`, `g1-episode --steps 20 --log run.npz`, `g1-train --steps 500`, `g1-demo --task stand_balance`.
 
 Ожидаемые размеры скомпилированной сцены: `nq=36`, `nv=35`, `nu=29`. Свободное основание `floating_base_joint` в 29 актуаторов не входит.

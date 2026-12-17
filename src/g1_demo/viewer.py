@@ -55,6 +55,29 @@ def _apply_command(ctrl: DemoController, msg: dict, cam: object | None = None) -
         ctrl.set_task(msg.get("task", ctrl.task_name))
     elif cmd == "set_goal":
         ctrl.set_goal(float(msg.get("x", 2.0)), float(msg.get("y", 0.0)))
+    elif cmd == "nudge_prop":
+        ctrl.nudge_prop(
+            float(msg.get("dx", 0.0)),
+            float(msg.get("dy", 0.0)),
+            float(msg.get("dz", 0.0)),
+            apply=bool(msg.get("apply", False)),
+        )
+    elif cmd == "set_drag_mode":
+        ctrl.set_drag_mode(bool(msg.get("enabled", False)))
+    elif cmd == "place_prop_xy":
+        ctrl.place_prop_xy(
+            float(msg.get("x", 0.0)),
+            float(msg.get("y", 0.0)),
+            apply=bool(msg.get("apply", False)),
+        )
+    elif cmd == "save_log":
+        ctrl.save_log(msg.get("path"))
+    elif cmd == "copy_log":
+        ctrl.copy_log()
+    elif cmd == "show_experiment_path":
+        path = ctrl.last_experiment_dir or "(ещё не запускали)"
+        ctrl.message = f"experiment_dir={path}"
+        ctrl._push_log(ctrl.message)
     elif cmd == "load_checkpoint":
         path = msg.get("path")
         if path:

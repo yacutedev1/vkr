@@ -59,6 +59,7 @@ def _status_lines(st: DemoStatus) -> str:
         f"политика={st.policy}  режим={st.mode}  задача={st.task}",
         f"статус={ep}  running={st.running}  скорость={st.sim_speed}x",
         f"падение: {fall}",
+        f"drag={'ВКЛ' if st.drag_mode else 'выкл'}",
         f"награда={st.last_reward:.4f}  return={st.episode_return:.4f}",
         f"upright={st.upright:.3f}  высота={st.height:.3f}",
         f"seed={st.seed}  камера={st.camera_preset}",
@@ -69,6 +70,10 @@ def _status_lines(st: DemoStatus) -> str:
         "",
         "— обход —",
         st.avoid_summary or "задача обхода не выбрана",
+        "",
+        "— лог (хвост) —",
+        st.log_preview or "(пусто)",
+        f"файл лога={st.last_log_path or '—'}",
         "",
         "— контракт sim↔real —",
         st.contract_summary or "—",
@@ -192,6 +197,25 @@ def _add_common_controls(dpg: Any, put: Any, *, embedded: bool = False) -> None:
     )
 
     dpg.add_separator()
+    dpg.add_text("Логи")
+    dpg.add_input_text(
+        label="файл лога",
+        default_value="demo_ui_log.txt",
+        tag="log_file",
+        width=200,
+    )
+    with dpg.group(horizontal=True):
+        dpg.add_button(
+            label="Сохранить лог",
+            callback=lambda: put("save_log", path=dpg.get_value("log_file")),
+        )
+        dpg.add_button(label="Копировать лог", callback=lambda: put("copy_log"))
+    dpg.add_button(
+        label="Путь эксперимента",
+        callback=lambda: put("show_experiment_path"),
+    )
+
+    dpg.add_separator()
     dpg.add_text("Объекты сцены (физика)")
     with dpg.group(horizontal=True):
         dpg.add_button(label="+ коробка", callback=lambda: put("add_prop", prop_type="box"))
@@ -254,12 +278,38 @@ def _add_common_controls(dpg: Any, put: Any, *, embedded: bool = False) -> None:
             label="Загрузить layout",
             callback=lambda: put("load_props", path=dpg.get_value("props_path")),
         )
+    dpg.add_text("Сдвиг вручную (после — Применить к физике)")
+    with dpg.group(horizontal=True):
+        dpg.add_button(
+            label="Сдвиг ВКЛ",
+            callback=lambda: put("set_drag_mode", enabled=True),
+        )
+        dpg.add_button(
+            label="Сдвиг ВЫКЛ",
+            callback=lambda: put("set_drag_mode", enabled=False),
+        )
+    with dpg.group(horizontal=True):
+        dpg.add_button(label="←", callback=lambda: put("nudge_prop", dx=-0.05))
+        dpg.add_button(label="→", callback=lambda: put("nudge_prop", dx=0.05))
+        dpg.add_button(label="↑", callback=lambda: put("nudge_prop", dy=0.05))
+        dpg.add_button(label="↓", callback=lambda: put("nudge_prop", dy=-0.05))
+        dpg.add_button(label="z+", callback=lambda: put("nudge_prop", dz=0.05))
+        dpg.add_button(label="z-", callback=lambda: put("nudge_prop", dz=-0.05))
+    dpg.add_button(
+        label="Сдвинуть и применить",
+        callback=lambda: put("nudge_prop", dx=0.0, dy=0.0, dz=0.0, apply=True),
+    )
+    dpg.add_text(
+        "Embedded: при «Сдвиг ВКЛ» тяните мышью по кадру (пол). "
+        "Native: стрелки выше → Применить к физике."
+    )
 
     dpg.add_separator()
     dpg.add_text("Политика")
     with dpg.group(horizontal=True):
         dpg.add_button(label="нули", callback=lambda: put("set_policy", policy="zeros"))
         dpg.add_button(label="hold", callback=lambda: put("set_policy", policy="hold"))
+        dpg.add_button(label="stand", callback=lambda: put("set_policy", policy="stand"))
         dpg.add_button(label="mlp", callback=lambda: put("set_policy", policy="mlp"))
         dpg.add_button(
             label="ручная",
@@ -492,6 +542,35 @@ def run_embedded_app(
             ctrl.set_task(payload.get("task", ctrl.task_name))
         elif cmd == "set_goal":
             ctrl.set_goal(float(payload.get("x", 2.0)), float(payload.get("y", 0.0)))
+        elif cmd == "nudge_prop":
+            ctrl.nudge_prop(
+                float(payload.get("dx", 0.0)),
+                float(payload.get("dy", 0.0)),
+                float(payload.get("dz", 0.0)),
+                apply=bool(payload.get("apply", False)),
+            )
+            if payload.get("apply"):
+                assert ctrl.model is not None
+                renderer = mujoco.Renderer(ctrl.model, height=img_h, width=img_w)
+        elif cmd == "set_drag_mode":
+            ctrl.set_drag_mode(bool(payload.get("enabled", False)))
+        elif cmd == "place_prop_xy":
+            ctrl.place_prop_xy(
+                float(payload.get("x", 0.0)),
+                float(payload.get("y", 0.0)),
+                apply=bool(payload.get("apply", False)),
+            )
+            if payload.get("apply"):
+                assert ctrl.model is not None
+                renderer = mujoco.Renderer(ctrl.model, height=img_h, width=img_w)
+        elif cmd == "save_log":
+            ctrl.save_log(payload.get("path"))
+        elif cmd == "copy_log":
+            ctrl.copy_log()
+        elif cmd == "show_experiment_path":
+            path = ctrl.last_experiment_dir or "(ещё не запускали)"
+            ctrl.message = f"experiment_dir={path}"
+            ctrl._push_log(ctrl.message)
         elif cmd == "load_checkpoint":
             path = payload.get("path")
             if path:
@@ -574,13 +653,70 @@ def run_embedded_app(
             tag="scene_tex",
         )
 
+    drag_state = {"down": False}
+
+    def _floor_xy_from_mouse() -> tuple[float, float] | None:
+        if not dpg.does_item_exist("scene_image"):
+            return None
+        try:
+            mx, my = dpg.get_mouse_pos(local=False)
+            ix, iy = dpg.get_item_rect_min("scene_image")
+            iw, ih = dpg.get_item_rect_size("scene_image")
+            if iw <= 1 or ih <= 1:
+                return None
+            u = (mx - ix) / iw
+            v = (my - iy) / ih
+            if not (0.0 <= u <= 1.0 and 0.0 <= v <= 1.0):
+                return None
+            # Грубая проекция на пол вокруг lookat камеры.
+            span = float(cam.distance) * 0.9
+            x = float(cam.lookat[0]) + (u - 0.5) * span
+            y = float(cam.lookat[1]) + (0.5 - v) * span
+            return x, y
+        except Exception:
+            return None
+
+    def on_scene_mouse_down() -> None:
+        if not ctrl.drag_mode:
+            return
+        drag_state["down"] = True
+        xy = _floor_xy_from_mouse()
+        if xy is not None:
+            ctrl.place_prop_xy(xy[0], xy[1], apply=False)
+            refresh_labels()
+
+    def on_scene_mouse_release() -> None:
+        if not drag_state["down"]:
+            return
+        drag_state["down"] = False
+        if ctrl.drag_mode and ctrl.props_dirty:
+            ctrl.apply_props()
+            nonlocal renderer
+            assert ctrl.model is not None
+            renderer = mujoco.Renderer(ctrl.model, height=img_h, width=img_w)
+            refresh_labels()
+            sync_texture()
+
+    def on_scene_mouse_drag() -> None:
+        if not (ctrl.drag_mode and drag_state["down"]):
+            return
+        xy = _floor_xy_from_mouse()
+        if xy is not None:
+            ctrl.place_prop_xy(xy[0], xy[1], apply=False)
+            refresh_labels()
+
     dpg.create_viewport(title="Визуальное демо G1", width=img_w + 420, height=max(img_h + 40, 900))
     with dpg.window(label="Визуальное демо G1", tag="root"):
         with dpg.group(horizontal=True):
-            dpg.add_image("scene_tex")
+            dpg.add_image("scene_tex", tag="scene_image")
             with dpg.child_window(width=400, height=max(img_h, 860)):
                 dpg.add_text("Демо G1 29 DOF")
                 _add_common_controls(dpg, dispatch, embedded=True)
+
+    with dpg.handler_registry():
+        dpg.add_mouse_click_handler(callback=lambda: on_scene_mouse_down())
+        dpg.add_mouse_release_handler(callback=lambda: on_scene_mouse_release())
+        dpg.add_mouse_drag_handler(callback=lambda: on_scene_mouse_drag())
 
     dpg.setup_dearpygui()
     dpg.show_viewport()
