@@ -129,12 +129,17 @@ python3 -m g1_demo
 
 | Режим | Команда |
 |---|---|
-| Native viewer + панель | `python3 -m g1_demo` |
+| Native viewer + панель (UI на русском) | `python3 -m g1_demo` |
 | Только viewer (клавиши) | `python3 -m g1_demo --no-panel` |
 | Одно окно (кадр + кнопки) | `python3 -m g1_demo --mode embedded` |
 | Offscreen PNG без дисплея | `python3 -m g1_demo --mode snapshot -o g1.png` |
+| Воспроизводимый эксперимент | `python3 -m g1_demo --mode experiment --seed 0 --steps 200 --checkpoint policy.npz` |
 
-В native-режиме: **Space** Start/Pause, **R** Reset, **S** Save NPZ, **L** Replay, **M** Compare replay, **.** шаг, **C** continuous, **T** steps, **1/2/3** zeros/hold/mlp, **B/N** задача `stand_balance` / `none`. Статус в панели: `nq`/`nv`/`nu`, `time`, policy, task, `reward`/`return`/`status`, путь журнала и чекпоинта; после Compare — summary метрик расхождения.
+В native-режиме панель на русском: **Перезапуск**, Старт/Пауза/Шаг, скорость 0.25×/1×/2×, пресеты камеры, слайдеры суставов, эксперимент, до/после политики, контракт obs/action/hz и индикатор падения. Клавиши: **Пробел** Старт/Пауза, **R** Перезапуск, **S** NPZ, **L** Replay, **M** Compare, **E** эксперимент, **F/G/H/J** камера, **-/= /0** скорость.
+
+Черновик деплоя (без ROS): пакет `g1_deploy` — см. `src/g1_deploy/README.md`.
+
+Объекты сцены (коробки/цилиндры/сферы) — секция **«Объекты сцены»** в панели: добавить → позиция/размер → **Применить к физике** (reload MJCF). Layout: `props_layout.json`. Задача-заглушка обхода: `avoid_obstacles`.
 
 После установки пакета: `g1-sim --steps 10`, `g1-episode --steps 20 --log run.npz`, `g1-train --steps 500`, `g1-demo --task stand_balance`.
 

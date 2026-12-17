@@ -15,6 +15,7 @@ from .contract import (
     Observation,
     TaskContract,
 )
+from .avoid_obstacles import AvoidObstacles, AvoidObstaclesInfo
 from .stand_balance import (
     DEFAULT_ANG_VEL_SCALE,
     DEFAULT_FALL_HEIGHT,
@@ -39,6 +40,8 @@ __all__ = [
     "JOINT_DIM",
     "OBSERVATION_DIM",
     "Action",
+    "AvoidObstacles",
+    "AvoidObstaclesInfo",
     "EpisodeStatus",
     "Observation",
     "StandBalance",
