@@ -7,7 +7,7 @@ from collections.abc import Sequence
 import mujoco
 import numpy as np
 
-from g1_sim import step
+from g1_sim.sim import step
 
 from .log import RunLog
 

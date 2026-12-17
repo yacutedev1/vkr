@@ -17,6 +17,7 @@ dev = ["pytest"]
 
 [project.scripts]
 g1-sim = "g1_sim.cli:main"
+g1-episode = "g1_sim.episode.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
