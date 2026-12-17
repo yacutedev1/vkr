@@ -53,7 +53,9 @@ python3 -m g1_sim.episode --replay --log /tmp/g1_run.npz --check
 
 ### Визуальное демо (защита / показ)
 
-Одна команда — официальный passive viewer + панель управления:
+**Windows:** дважды кликнуть `scripts\run_g1_demo.bat` в проводнике (или запустить `scripts\run_g1_demo.ps1`). Скрипт сам найдёт Python, при первом запуске создаст `.venv` рядом с репо и поставит пакет с extras `demo`, затем откроет демо. Нужен установленный Python 3.10+ с галкой Add to PATH.
+
+Linux / macOS — одна команда, официальный passive viewer + панель:
 
 ```bash
 python3 -m g1_demo
@@ -73,6 +75,8 @@ python3 -m g1_demo
 CLI `g1_sim.episode` не менялся.
 
 После установки пакета: `g1-sim --steps 10`, `g1-episode --steps 20 --log run.npz`, `g1-demo`.
+
+Отдельный `.exe` через PyInstaller в этот каркас не входит; при необходимости сборки «одного файла» позже можно обернуть `python -m g1_demo` тем же entry point, что использует bat.
 
 Ожидаемые размеры скомпилированной сцены: `nq=36`, `nv=35`, `nu=29`. Свободное основание `floating_base_joint` в 29 актуаторов не входит.
 
