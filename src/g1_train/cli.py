@@ -7,7 +7,12 @@ import sys
 from pathlib import Path
 
 from .policy import MlpPolicy
-from .reinforce import TrainConfig, eval_stand_balance, train_stand_balance
+from .reinforce import (
+    TrainConfig,
+    eval_avoid_obstacles,
+    eval_stand_balance,
+    train_stand_balance,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -87,6 +92,13 @@ def build_parser() -> argparse.ArgumentParser:
         dest="eval_steps",
         help="max_steps при --eval",
     )
+    parser.add_argument(
+        "--eval-task",
+        choices=("stand_balance", "avoid_obstacles"),
+        default="stand_balance",
+        dest="eval_task",
+        help="задача при --eval (обход использует props-коробку)",
+    )
     return parser
 
 
@@ -95,12 +107,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.eval is not None:
         policy, meta = MlpPolicy.load(args.eval)
-        ep_return, status, steps = eval_stand_balance(
-            policy, max_steps=args.eval_steps, deterministic=True
-        )
+        if args.eval_task == "avoid_obstacles":
+            ep_return, status, steps = eval_avoid_obstacles(
+                policy, max_steps=args.eval_steps, deterministic=True
+            )
+        else:
+            ep_return, status, steps = eval_stand_balance(
+                policy, max_steps=args.eval_steps, deterministic=True
+            )
         print(f"checkpoint={args.eval}")
         print(f"format={meta.get('format')}")
-        print(f"task=stand_balance")
+        print(f"task={args.eval_task}")
         print(f"status={status}")
         print(f"steps={steps}")
         print(f"return={ep_return:.4f}")

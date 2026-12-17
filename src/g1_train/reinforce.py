@@ -8,7 +8,8 @@ from pathlib import Path
 import numpy as np
 
 from g1_sim import load_scene, reset_episode, step
-from g1_task import StandBalance, TaskContract
+from g1_demo.props import Prop, PropLayout, load_scene_with_props
+from g1_task import AvoidObstacles, StandBalance, TaskContract
 
 from .policy import MlpPolicy
 
@@ -184,5 +185,50 @@ def eval_stand_balance(
             status = "fallen"
             break
     if status != "fallen":
+        status = "max_steps"
+    return total, status, steps
+
+
+def eval_avoid_obstacles(
+    policy: MlpPolicy,
+    *,
+    max_steps: int = 200,
+    deterministic: bool = True,
+    goal_xy: tuple[float, float] = (2.0, 0.0),
+    with_box: bool = True,
+) -> tuple[float, str, int]:
+    """Один эпизод AvoidObstacles (+ опционально коробка-препятствие)."""
+    layout = PropLayout()
+    if with_box:
+        layout.add(
+            Prop(id="box_1", type="box", pos=(1.0, 0.0, 0.25), size=(0.2, 0.2, 0.25))
+        )
+    model, data = load_scene_with_props(layout)
+    contract = TaskContract(model)
+    task = AvoidObstacles(
+        model,
+        contract=contract,
+        n_props=len(layout.props),
+        goal_xy=goal_xy,
+    )
+    reset_episode(model, data)
+    task.on_reset(data)
+    total = 0.0
+    steps = 0
+    status = "ok"
+    while steps < max_steps:
+        obs = contract.observe(data).as_vector()
+        action, _, _ = policy.act(obs, deterministic=deterministic)
+        data.ctrl[:] = action
+        step(model, data, n=1)
+        total += float(task.reward(data))
+        steps += 1
+        if task.succeeded(data):
+            status = "success"
+            break
+        if task.fallen(data):
+            status = "fallen"
+            break
+    if status == "ok":
         status = "max_steps"
     return total, status, steps

@@ -129,7 +129,9 @@ python3 -m g1_demo
 
 Черновик деплоя (без ROS): пакет `g1_deploy` — см. `src/g1_deploy/README.md`.
 
-Объекты сцены (коробки/цилиндры/сферы) — секция **«Объекты сцены»** в панели: добавить → позиция/размер → **Применить к физике** (reload MJCF). Layout: `props_layout.json`. Задача-заглушка обхода: `avoid_obstacles`.
+Объекты сцены (коробки/цилиндры/сферы) — секция **«Объекты сцены»** в панели: добавить → позиция/размер → **Применить к физике** (reload MJCF). Layout: `props_layout.json`.
+
+Задача **обход** (`avoid_obstacles`): waypoint (goal_x/y), награда за прогресс к цели, штраф за контакт с props, конец — успех / падение / лимит шагов. В панели: «обход» + «Задать цель». Eval: `g1-demo --mode eval --task avoid_obstacles` или `g1-train --eval ckpt.npz --eval-task avoid_obstacles`.
 
 После установки пакета: `g1-sim --steps 10`, `g1-episode --steps 20 --log run.npz`, `g1-train --steps 500`, `g1-demo --task stand_balance`.
 
