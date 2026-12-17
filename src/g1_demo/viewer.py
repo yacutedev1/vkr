@@ -98,6 +98,28 @@ def _apply_command(ctrl: DemoController, msg: dict, cam: object | None = None) -
             out_dir=msg.get("out_dir", "experiment_out"),
             checkpoint=ckpt if ckpt else None,
         )
+    elif cmd == "add_prop":
+        ctrl.add_prop(msg.get("prop_type", "box"))
+    elif cmd == "remove_prop":
+        ctrl.remove_selected_prop()
+    elif cmd == "select_prop":
+        ctrl.select_prop(str(msg.get("prop_id", "")))
+    elif cmd == "update_prop":
+        ctrl.update_selected_prop(
+            x=msg.get("x"),
+            y=msg.get("y"),
+            z=msg.get("z"),
+            sx=msg.get("sx"),
+            sy=msg.get("sy"),
+            sz=msg.get("sz"),
+            yaw_deg=msg.get("yaw_deg"),
+        )
+    elif cmd == "apply_props":
+        ctrl.apply_props()
+    elif cmd == "save_props":
+        ctrl.save_props(msg.get("path"))
+    elif cmd == "load_props":
+        ctrl.load_props(msg.get("path"))
     elif cmd == "quit":
         ctrl.pause()
         ctrl.message = "панель закрыта"
@@ -123,6 +145,7 @@ def run_native_viewer(
         steps_target=steps_target,
     )
     ctrl.load()
+    ctrl.viewer_reload_requested = False
     if checkpoint_path is not None:
         ctrl.load_checkpoint(checkpoint_path)
     assert ctrl.model is not None and ctrl.data is not None
@@ -134,6 +157,7 @@ def run_native_viewer(
         f"политика={ctrl.policy} лог={ctrl.log_path}"
         + (f" ckpt={ctrl.checkpoint_path}" if ctrl.checkpoint_path else "")
     )
+    print("После «Применить к физике» окно viewer пересоздаётся (props).")
 
     cmd_q: Queue | None = None
     status_q: Queue | None = None
@@ -155,6 +179,7 @@ def run_native_viewer(
         panel_proc.start()
 
     cam_holder: dict[str, object] = {}
+    user_quit = False
 
     def key_callback(keycode: int) -> None:
         try:
@@ -194,6 +219,8 @@ def run_native_viewer(
             ctrl.set_task("stand_balance")
         elif ch == "n":
             ctrl.set_task("none")
+        elif ch == "v":
+            ctrl.set_task("avoid_obstacles")
         elif ch == "f" and cam is not None:
             ctrl.set_camera_preset("front")
             apply_camera_preset(cam, "front")
@@ -215,47 +242,60 @@ def run_native_viewer(
         elif ch == "e":
             ctrl.run_experiment(out_dir="experiment_out")
 
-    last = time.time()
-    with mj_viewer.launch_passive(
-        ctrl.model,
-        ctrl.data,
-        key_callback=key_callback,
-    ) as handle:
-        cam_holder["cam"] = handle.cam
-        apply_camera_preset(handle.cam, ctrl.camera_preset)
-        if status_q is not None:
-            status_q.put(ctrl.status())
-        while handle.is_running():
-            if cmd_q is not None:
-                try:
-                    while True:
-                        msg = cmd_q.get_nowait()
-                        if msg.get("cmd") == "quit":
-                            pass
-                        else:
-                            _apply_command(ctrl, msg, cam=handle.cam)
-                except Exception:
-                    pass
-
-            now = time.time()
-            if ctrl.running and ctrl.model is not None:
-                dt = float(ctrl.model.opt.timestep) / max(ctrl.sim_speed, 1e-6)
-                while last + dt <= now:
-                    if not ctrl.tick():
-                        break
-                    last += dt
-                if not ctrl.running:
-                    last = now
-            else:
-                last = now
-
-            handle.sync()
+    while not user_quit:
+        assert ctrl.model is not None and ctrl.data is not None
+        ctrl.viewer_reload_requested = False
+        last = time.time()
+        with mj_viewer.launch_passive(
+            ctrl.model,
+            ctrl.data,
+            key_callback=key_callback,
+        ) as handle:
+            cam_holder["cam"] = handle.cam
+            apply_camera_preset(handle.cam, ctrl.camera_preset)
             if status_q is not None:
-                try:
-                    status_q.put_nowait(ctrl.status())
-                except Exception:
-                    pass
-            time.sleep(0.001)
+                status_q.put(ctrl.status())
+            while handle.is_running():
+                if cmd_q is not None:
+                    try:
+                        while True:
+                            msg = cmd_q.get_nowait()
+                            if msg.get("cmd") == "quit":
+                                user_quit = True
+                            else:
+                                _apply_command(ctrl, msg, cam=handle.cam)
+                    except Exception:
+                        pass
+
+                if ctrl.viewer_reload_requested:
+                    print("перезапуск viewer после обновления props…")
+                    break
+
+                now = time.time()
+                if ctrl.running and ctrl.model is not None:
+                    dt = float(ctrl.model.opt.timestep) / max(ctrl.sim_speed, 1e-6)
+                    while last + dt <= now:
+                        if not ctrl.tick():
+                            break
+                        last += dt
+                    if not ctrl.running:
+                        last = now
+                else:
+                    last = now
+
+                handle.sync()
+                if status_q is not None:
+                    try:
+                        status_q.put_nowait(ctrl.status())
+                    except Exception:
+                        pass
+                time.sleep(0.001)
+
+            if not handle.is_running() and not ctrl.viewer_reload_requested:
+                user_quit = True
+
+        if not ctrl.viewer_reload_requested:
+            break
 
     if panel_proc is not None and panel_proc.is_alive():
         panel_proc.terminate()

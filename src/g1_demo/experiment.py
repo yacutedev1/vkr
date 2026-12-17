@@ -161,6 +161,10 @@ def run_experiment(
         json.dumps(metrics, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
+    # Layout препятствий рядом с экспериментом (даже если пустой).
+    from g1_demo.props import save_layout
+
+    save_layout(dest / "props_layout.json", ctrl.props_layout)
 
     ctrl.message = f"experiment → {dest} status={st.episode_status} return={st.episode_return:.4f}"
     ctrl.last_experiment_summary = summary_text

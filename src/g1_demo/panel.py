@@ -63,6 +63,8 @@ def _status_lines(st: DemoStatus) -> str:
         f"seed={st.seed}  камера={st.camera_preset}",
         f"лог={st.log_path}",
         f"чекпоинт={ckpt}",
+        f"{st.props_summary}",
+        f"выбран={st.selected_prop_id or '—'}  dirty={st.props_dirty}",
         "",
         "— контракт sim↔real —",
         st.contract_summary or "—",
@@ -167,6 +169,74 @@ def _add_common_controls(dpg: Any, put: Any, *, embedded: bool = False) -> None:
         dpg.add_button(
             label="стойка",
             callback=lambda: put("set_task", task="stand_balance"),
+        )
+        dpg.add_button(
+            label="обход (stub)",
+            callback=lambda: put("set_task", task="avoid_obstacles"),
+        )
+
+    dpg.add_separator()
+    dpg.add_text("Объекты сцены (физика)")
+    with dpg.group(horizontal=True):
+        dpg.add_button(label="+ коробка", callback=lambda: put("add_prop", prop_type="box"))
+        dpg.add_button(
+            label="+ цилиндр",
+            callback=lambda: put("add_prop", prop_type="cylinder"),
+        )
+        dpg.add_button(label="+ сфера", callback=lambda: put("add_prop", prop_type="sphere"))
+    dpg.add_input_text(
+        label="id объекта",
+        default_value="",
+        tag="prop_id",
+        width=160,
+    )
+    with dpg.group(horizontal=True):
+        dpg.add_button(
+            label="Выбрать",
+            callback=lambda: put("select_prop", prop_id=dpg.get_value("prop_id")),
+        )
+        dpg.add_button(label="Удалить", callback=lambda: put("remove_prop"))
+    dpg.add_text("Позиция / размер / yaw")
+    with dpg.group(horizontal=True):
+        dpg.add_input_float(label="x", default_value=1.2, tag="prop_x", width=80)
+        dpg.add_input_float(label="y", default_value=0.0, tag="prop_y", width=80)
+        dpg.add_input_float(label="z", default_value=0.25, tag="prop_z", width=80)
+    with dpg.group(horizontal=True):
+        dpg.add_input_float(label="sx", default_value=0.25, tag="prop_sx", width=80)
+        dpg.add_input_float(label="sy", default_value=0.25, tag="prop_sy", width=80)
+        dpg.add_input_float(label="sz", default_value=0.25, tag="prop_sz", width=80)
+    dpg.add_input_float(label="yaw°", default_value=0.0, tag="prop_yaw", width=80)
+    dpg.add_button(
+        label="Записать позу/размер",
+        callback=lambda: put(
+            "update_prop",
+            x=float(dpg.get_value("prop_x")),
+            y=float(dpg.get_value("prop_y")),
+            z=float(dpg.get_value("prop_z")),
+            sx=float(dpg.get_value("prop_sx")),
+            sy=float(dpg.get_value("prop_sy")),
+            sz=float(dpg.get_value("prop_sz")),
+            yaw_deg=float(dpg.get_value("prop_yaw")),
+        ),
+    )
+    dpg.add_button(
+        label="Применить к физике",
+        callback=lambda: put("apply_props"),
+    )
+    dpg.add_input_text(
+        label="layout",
+        default_value="props_layout.json",
+        tag="props_path",
+        width=200,
+    )
+    with dpg.group(horizontal=True):
+        dpg.add_button(
+            label="Сохранить layout",
+            callback=lambda: put("save_props", path=dpg.get_value("props_path")),
+        )
+        dpg.add_button(
+            label="Загрузить layout",
+            callback=lambda: put("load_props", path=dpg.get_value("props_path")),
         )
 
     dpg.add_separator()
@@ -385,8 +455,11 @@ def run_embedded_app(
             dpg.set_value("status_text", _status_lines(st))
 
     def dispatch(cmd: str, **payload: Any) -> None:
+        nonlocal renderer
         if cmd == "load":
             ctrl.load()
+            assert ctrl.model is not None
+            renderer = mujoco.Renderer(ctrl.model, height=img_h, width=img_w)
         elif cmd in ("restart", "reset"):
             ctrl.restart()
         elif cmd == "start":
@@ -443,6 +516,32 @@ def run_embedded_app(
                 out_dir=payload.get("out_dir", "experiment_out"),
                 checkpoint=ckpt if ckpt else None,
             )
+        elif cmd == "add_prop":
+            ctrl.add_prop(payload.get("prop_type", "box"))
+        elif cmd == "remove_prop":
+            ctrl.remove_selected_prop()
+        elif cmd == "select_prop":
+            ctrl.select_prop(str(payload.get("prop_id", "")))
+        elif cmd == "update_prop":
+            ctrl.update_selected_prop(
+                x=payload.get("x"),
+                y=payload.get("y"),
+                z=payload.get("z"),
+                sx=payload.get("sx"),
+                sy=payload.get("sy"),
+                sz=payload.get("sz"),
+                yaw_deg=payload.get("yaw_deg"),
+            )
+        elif cmd == "apply_props":
+            ctrl.apply_props()
+            assert ctrl.model is not None
+            renderer = mujoco.Renderer(ctrl.model, height=img_h, width=img_w)
+        elif cmd == "save_props":
+            ctrl.save_props(payload.get("path"))
+        elif cmd == "load_props":
+            ctrl.load_props(payload.get("path"))
+            assert ctrl.model is not None
+            renderer = mujoco.Renderer(ctrl.model, height=img_h, width=img_w)
         refresh_labels()
         sync_texture()
 

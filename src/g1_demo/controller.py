@@ -14,9 +14,18 @@ import numpy as np
 
 from g1_assets import SCENE_XML
 from g1_demo.camera import CAMERA_PRESETS, CameraPreset
+from g1_demo.props import (
+    Prop,
+    PropLayout,
+    PropType,
+    default_prop,
+    load_layout,
+    load_scene_with_props,
+    save_layout,
+)
 from g1_sim.episode import reset_episode
-from g1_sim.sim import load_scene, step
-from g1_task import StandBalance, TaskContract
+from g1_sim.sim import step
+from g1_task import AvoidObstacles, StandBalance, TaskContract
 from g1_task.contract import ACTION_DIM
 from g1_train import MlpPolicy
 from g1_twin import (
@@ -30,7 +39,7 @@ from g1_twin import (
 
 PolicyName = Literal["zeros", "hold", "mlp", "manual"]
 RunMode = Literal["continuous", "steps"]
-TaskName = Literal["none", "stand_balance"]
+TaskName = Literal["none", "stand_balance", "avoid_obstacles"]
 EpisodeUIStatus = Literal["idle", "running", "paused", "fallen", "max_steps", "replay_done"]
 JOINT_GROUPS: dict[str, tuple[int, int]] = {
     "left_leg": (0, 6),
@@ -82,6 +91,10 @@ class DemoStatus:
     experiment_dir: str = ""
     experiment_summary: str = ""
     joint_group: str = "left_leg"
+    props_summary: str = ""
+    selected_prop_id: str = ""
+    props_count: int = 0
+    props_dirty: bool = False
 
 
 class DemoController:
@@ -100,8 +113,13 @@ class DemoController:
         self.model: mujoco.MjModel | None = None
         self.data: mujoco.MjData | None = None
         self.contract: TaskContract | None = None
-        self.stand_task: StandBalance | None = None
+        self.stand_task: StandBalance | AvoidObstacles | None = None
         self.scene_path = Path(SCENE_XML)
+        self.props_layout = PropLayout()
+        self.selected_prop_id = ""
+        self.props_dirty = False
+        self.viewer_reload_requested = False
+        self.props_path = Path("props_layout.json")
         self.log_path = Path(log_path)
         self.policy: PolicyName = policy
         self.mode: RunMode = mode
@@ -149,6 +167,12 @@ class DemoController:
             return
         if self.task_name == "stand_balance":
             self.stand_task = StandBalance(self.model, contract=self.contract)
+        elif self.task_name == "avoid_obstacles":
+            self.stand_task = AvoidObstacles(
+                self.model,
+                contract=self.contract,
+                n_props=len(self.props_layout.props),
+            )
         else:
             self.stand_task = None
 
@@ -161,14 +185,19 @@ class DemoController:
         self.height = self.stand_task.height(self.data)
 
     def load(self, xml_path: Path | str | None = None) -> DemoStatus:
-        """Загрузить (или перезагрузить) сцену G1."""
+        """Загрузить (или перезагрузить) сцену G1 с текущим layout props."""
         path = Path(xml_path) if xml_path is not None else SCENE_XML
-        self.model, self.data = load_scene(path)
         self.scene_path = Path(path)
+        self.model, self.data = load_scene_with_props(
+            self.props_layout, base_scene=self.scene_path
+        )
         self.contract = TaskContract(self.model)
         self._ensure_task()
+        self.props_dirty = False
+        self.viewer_reload_requested = True
         self.reset()
-        self.message = f"loaded {self.scene_path.name}"
+        n = len(self.props_layout.props)
+        self.message = f"loaded {self.scene_path.name} (props={n})"
         return self.status()
 
     def reset(self) -> DemoStatus:
@@ -291,13 +320,124 @@ class DemoController:
         return self.status()
 
     def set_task(self, task: TaskName) -> DemoStatus:
-        if task not in ("none", "stand_balance"):
+        if task not in ("none", "stand_balance", "avoid_obstacles"):
             raise ValueError(f"unknown task {task!r}")
         self.task_name = task
         self._ensure_task()
         self._sync_metrics_from_data()
-        self.message = f"task={task}"
+        if task == "avoid_obstacles":
+            self.message = (
+                f"task=avoid_obstacles (stub обхода, props={len(self.props_layout.props)})"
+            )
+        else:
+            self.message = f"task={task}"
         return self.status()
+
+    def add_prop(self, prop_type: PropType = "box") -> DemoStatus:
+        prop_id = self.props_layout.next_id(prop_type)
+        prop = default_prop(prop_type, prop_id)
+        self.props_layout.add(prop)
+        self.selected_prop_id = prop.id
+        self.props_dirty = True
+        self.message = f"добавлен {prop.type} id={prop.id} (нужно «Применить к физике»)"
+        return self.status()
+
+    def remove_selected_prop(self) -> DemoStatus:
+        if not self.selected_prop_id:
+            self.message = "объект не выбран"
+            return self.status()
+        removed = self.props_layout.remove(self.selected_prop_id)
+        if removed:
+            self.props_dirty = True
+            self.message = f"удалён {self.selected_prop_id}"
+            self.selected_prop_id = (
+                self.props_layout.props[-1].id if self.props_layout.props else ""
+            )
+        else:
+            self.message = "объект не найден"
+        return self.status()
+
+    def select_prop(self, prop_id: str) -> DemoStatus:
+        prop = self.props_layout.get(prop_id)
+        if prop is None:
+            self.message = f"нет объекта {prop_id}"
+            return self.status()
+        self.selected_prop_id = prop.id
+        self.message = f"выбран {prop.id} ({prop.type})"
+        return self.status()
+
+    def update_selected_prop(
+        self,
+        *,
+        x: float | None = None,
+        y: float | None = None,
+        z: float | None = None,
+        sx: float | None = None,
+        sy: float | None = None,
+        sz: float | None = None,
+        yaw_deg: float | None = None,
+    ) -> DemoStatus:
+        prop = self.props_layout.get(self.selected_prop_id)
+        if prop is None:
+            self.message = "объект не выбран"
+            return self.status()
+        pos = list(prop.pos)
+        size = list(prop.size)
+        if x is not None:
+            pos[0] = float(x)
+        if y is not None:
+            pos[1] = float(y)
+        if z is not None:
+            pos[2] = float(z)
+        if sx is not None:
+            size[0] = float(sx)
+        if sy is not None:
+            size[1] = float(sy)
+        if sz is not None:
+            size[2] = float(sz)
+        yaw = prop.yaw_deg if yaw_deg is None else float(yaw_deg)
+        updated = Prop(
+            id=prop.id,
+            type=prop.type,
+            pos=(pos[0], pos[1], pos[2]),
+            size=(size[0], size[1], size[2]),
+            yaw_deg=yaw,
+            rgba=prop.rgba,
+        )
+        for i, p in enumerate(self.props_layout.props):
+            if p.id == prop.id:
+                self.props_layout.props[i] = updated
+                break
+        self.props_dirty = True
+        self.message = f"изменён {updated.id} (нужно «Применить к физике»)"
+        return self.status()
+
+    def apply_props(self) -> DemoStatus:
+        """Пересобрать MjModel с props (физика/коллизии). Viewer нужно relaunch."""
+        st = self.load(self.scene_path)
+        self.message = (
+            f"физика обновлена, props={len(self.props_layout.props)}; "
+            "viewer перезапускается"
+        )
+        return st
+
+    def save_props(self, path: Path | str | None = None) -> DemoStatus:
+        out = Path(path) if path is not None else self.props_path
+        saved = save_layout(out, self.props_layout)
+        self.props_path = saved
+        self.message = f"layout сохранён {saved}"
+        return self.status()
+
+    def load_props(self, path: Path | str | None = None) -> DemoStatus:
+        src = Path(path) if path is not None else self.props_path
+        self.props_layout = load_layout(src)
+        self.props_path = src
+        self.selected_prop_id = (
+            self.props_layout.props[0].id if self.props_layout.props else ""
+        )
+        self.props_dirty = True
+        self.message = f"layout загружен {src.name} (n={len(self.props_layout.props)})"
+        return self.apply_props()
 
     def set_mode(self, mode: RunMode, steps_target: int | None = None) -> DemoStatus:
         if mode not in ("continuous", "steps"):
@@ -701,6 +841,10 @@ class DemoController:
             experiment_dir=str(self.last_experiment_dir),
             experiment_summary=str(self.last_experiment_summary),
             joint_group=str(self.joint_group),
+            props_summary=self.props_layout.summary(),
+            selected_prop_id=str(self.selected_prop_id),
+            props_count=len(self.props_layout.props),
+            props_dirty=bool(self.props_dirty),
         )
 
     def run_eval(self, max_steps: int | None = None) -> DemoStatus:
