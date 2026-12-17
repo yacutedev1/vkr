@@ -8,7 +8,7 @@ from pathlib import Path
 
 from g1_sim.episode import run_episode
 from g1_sim.sim import load_scene
-from g1_task import TaskContract
+from g1_task import StandBalance, TaskContract
 from g1_twin import load_run, replay_run, save_run, trajectories_close
 
 
@@ -17,7 +17,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="g1-episode",
         description=(
             "Короткий эпизод G1: reset → наблюдение → open-loop действие → "
-            "шаг → RunLog на диск. Replay из NPZ."
+            "шаг → RunLog на диск. Опционально MVP StandBalance (награда/падение). "
+            "Replay из NPZ."
         ),
     )
     parser.add_argument(
@@ -37,6 +38,12 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("zeros", "hold"),
         default="zeros",
         help="open-loop: нули ctrl или hold текущего ctrl после reset",
+    )
+    parser.add_argument(
+        "--task",
+        choices=("none", "stand_balance"),
+        default="none",
+        help="none: только max_steps; stand_balance: награда и done по падению",
     )
     parser.add_argument(
         "--replay",
@@ -73,19 +80,25 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     contract = TaskContract(model)
-    run = run_episode(
+    task = StandBalance(model, contract=contract) if args.task == "stand_balance" else None
+    result = run_episode(
         model,
         data,
         contract,
         max_steps=args.steps,
         policy=args.policy,
+        task=task,
+        task_name=args.task,
     )
-    path = save_run(args.log, run)
+    path = save_run(args.log, result.run)
     print(f"saved={path}")
-    print(f"n_steps={run.n_steps}")
-    print(f"nq={run.nq}")
-    print(f"nv={run.nv}")
-    print(f"nu={run.nu}")
+    print(f"n_steps={result.steps}")
+    print(f"nq={result.run.nq}")
+    print(f"nv={result.run.nv}")
+    print(f"nu={result.run.nu}")
     print(f"policy={args.policy}")
-    print(f"time={run.times[-1] if run.n_steps else 0.0}")
+    print(f"task={result.task}")
+    print(f"status={result.status}")
+    print(f"return={result.episode_return:.4f}")
+    print(f"time={result.run.times[-1] if result.steps else 0.0}")
     return 0

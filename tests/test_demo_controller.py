@@ -17,6 +17,9 @@ def test_controller_load_status_dims():
     assert st.nu == 29
     assert st.time == 0.0
     assert st.policy == "zeros"
+    assert st.task == "none"
+    assert st.episode_status == "idle"
+    assert st.episode_return == 0.0
 
 
 def test_controller_start_pause_steps_and_save(tmp_path: Path):
@@ -91,3 +94,29 @@ def test_render_snapshot_writes_png(tmp_path: Path):
     data = out.read_bytes()
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
     assert out.stat().st_size > 1000
+
+
+def test_controller_stand_balance_metrics_and_fall():
+    ctrl = DemoController(mode="steps", steps_target=5000, task="stand_balance")
+    st = ctrl.load()
+    assert st.task == "stand_balance"
+    assert st.upright > 0.9
+    assert st.height > 0.7
+
+    ctrl.start()
+    while ctrl.running:
+        ctrl.tick()
+
+    st = ctrl.status()
+    assert st.episode_status == "fallen"
+    assert st.steps_done > 0
+    assert st.steps_done < 5000
+    assert st.episode_return != 0.0
+    assert not st.running
+
+    # После падения Start требует Reset.
+    blocked = ctrl.start()
+    assert "fallen" in blocked.message
+    ctrl.reset()
+    assert ctrl.episode_status == "idle"
+    assert ctrl.episode_return == 0.0

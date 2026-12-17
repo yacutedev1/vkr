@@ -23,8 +23,10 @@ def _status_lines(st: DemoStatus) -> str:
         f"nq={st.nq}  nv={st.nv}  nu={st.nu}\n"
         f"time={st.time:.4f}  steps={st.steps_done}"
         f"{'' if st.mode == 'continuous' else f'/{st.steps_target}'}\n"
-        f"policy={st.policy}  mode={st.mode}\n"
-        f"running={st.running}  loaded={st.loaded}\n"
+        f"policy={st.policy}  mode={st.mode}  task={st.task}\n"
+        f"status={st.episode_status}  running={st.running}\n"
+        f"reward={st.last_reward:.4f}  return={st.episode_return:.4f}\n"
+        f"upright={st.upright:.3f}  height={st.height:.3f}\n"
         f"log={st.log_path}\n"
         f"{st.message}"
     )
@@ -53,8 +55,8 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
             dpg.set_value("status_text", latest["text"])
 
     dpg.create_context()
-    dpg.create_viewport(title="G1 Demo Controls", width=420, height=460)
-    with dpg.window(label="G1 29 DOF", tag="root", width=400, height=440):
+    dpg.create_viewport(title="G1 Demo Controls", width=420, height=560)
+    with dpg.window(label="G1 29 DOF", tag="root", width=400, height=540):
         dpg.add_text("Scene / sim")
         with dpg.group(horizontal=True):
             dpg.add_button(label="Load scene", callback=lambda: put("load"))
@@ -87,6 +89,17 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
                 steps_target=int(dpg.get_value("steps_target")),
             ),
         )
+        dpg.add_separator()
+        dpg.add_text("Task (MVP)")
+        with dpg.group(horizontal=True):
+            dpg.add_button(
+                label="none",
+                callback=lambda: put("set_task", task="none"),
+            )
+            dpg.add_button(
+                label="stand_balance",
+                callback=lambda: put("set_task", task="stand_balance"),
+            )
         dpg.add_separator()
         dpg.add_text("Policy")
         with dpg.group(horizontal=True):
@@ -126,8 +139,14 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
             time=0.0,
             policy="zeros",
             mode="continuous",
+            task="none",
             steps_target=100,
             steps_done=0,
+            last_reward=0.0,
+            episode_return=0.0,
+            episode_status="idle",
+            upright=0.0,
+            height=0.0,
             log_path="demo_run.npz",
             scene_path="",
             message="",
@@ -135,7 +154,7 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
         dpg.add_separator()
         dpg.add_text(
             "Viewer keys: Space Start/Pause | R Reset | S Save | "
-            "L Replay | . Step | C Continuous"
+            "L Replay | . Step | C Continuous | B stand_balance | N none"
         )
 
     dpg.setup_dearpygui()
@@ -154,6 +173,7 @@ def run_embedded_app(
     log_path: Path | str = Path("demo_run.npz"),
     policy: str = "zeros",
     mode: str = "continuous",
+    task: str = "none",
     steps_target: int = 100,
     width: int = 960,
     height: int = 720,
@@ -165,6 +185,7 @@ def run_embedded_app(
         log_path=log_path,
         policy=policy,  # type: ignore[arg-type]
         mode=mode,  # type: ignore[arg-type]
+        task=task,  # type: ignore[arg-type]
         steps_target=steps_target,
     )
     ctrl.load()
@@ -236,6 +257,14 @@ def run_embedded_app(
         ctrl.set_policy("hold")
         refresh_labels()
 
+    def on_task_none() -> None:
+        ctrl.set_task("none")
+        refresh_labels()
+
+    def on_task_stand() -> None:
+        ctrl.set_task("stand_balance")
+        refresh_labels()
+
     def on_save() -> None:
         path = dpg.get_value("log_path")
         ctrl.log_path = Path(path)
@@ -280,6 +309,14 @@ def run_embedded_app(
                     tag="steps_target",
                     width=120,
                 )
+                dpg.add_separator()
+                dpg.add_text("Task")
+                with dpg.group(horizontal=True):
+                    dpg.add_button(label="none", callback=lambda: on_task_none())
+                    dpg.add_button(
+                        label="stand_balance",
+                        callback=lambda: on_task_stand(),
+                    )
                 dpg.add_separator()
                 with dpg.group(horizontal=True):
                     dpg.add_button(label="zeros", callback=lambda: on_zeros())

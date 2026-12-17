@@ -23,6 +23,7 @@ G1 Visual Demo — mujoco.viewer (passive)
   C      Continuous mode
   T      Steps mode
   1/2    Policy zeros / hold
+  B/N    Task stand_balance / none
   Q      Quit (close window)
 """
 
@@ -45,6 +46,8 @@ def _apply_command(ctrl: DemoController, msg: dict) -> None:
         ctrl.set_mode(mode, steps_target=steps_target)
     elif cmd == "set_policy":
         ctrl.set_policy(msg.get("policy", ctrl.policy))
+    elif cmd == "set_task":
+        ctrl.set_task(msg.get("task", ctrl.task_name))
     elif cmd == "save":
         path = msg.get("path")
         if path:
@@ -63,6 +66,7 @@ def run_native_viewer(
     log_path: Path | str = Path("demo_run.npz"),
     policy: str = "zeros",
     mode: str = "continuous",
+    task: str = "none",
     steps_target: int = 100,
     panel: bool = True,
 ) -> int:
@@ -71,6 +75,7 @@ def run_native_viewer(
         log_path=log_path,
         policy=policy,  # type: ignore[arg-type]
         mode=mode,  # type: ignore[arg-type]
+        task=task,  # type: ignore[arg-type]
         steps_target=steps_target,
     )
     ctrl.load()
@@ -127,6 +132,10 @@ def run_native_viewer(
             ctrl.set_policy("zeros")
         elif ch == "2":
             ctrl.set_policy("hold")
+        elif ch == "b":
+            ctrl.set_task("stand_balance")
+        elif ch == "n":
+            ctrl.set_task("none")
 
     last = time.time()
     with mj_viewer.launch_passive(

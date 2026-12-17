@@ -1,8 +1,7 @@
-"""Черновик контракта задачи: наблюдение и действие по величинам модели.
+"""Контракт и MVP-задача: наблюдение/действие + StandBalance (награда/done).
 
-Награда MVP и выбор «стойка vs шаг» сюда не входят. Слой задачи
-отделён от ``g1_device``: чтение идёт из ``MjModel``/``MjData`` и
-порядка актуаторов модели ``0..28``.
+Слой задачи отделён от ``g1_device``: чтение идёт из ``MjModel``/``MjData`` и
+порядка актуаторов модели ``0..28``. ROS / Warp / RL trainer сюда не входят.
 """
 
 from .contract import (
@@ -16,15 +15,33 @@ from .contract import (
     Observation,
     TaskContract,
 )
+from .stand_balance import (
+    DEFAULT_ANG_VEL_SCALE,
+    DEFAULT_FALL_HEIGHT,
+    DEFAULT_FALL_UPRIGHT,
+    DEFAULT_HEIGHT_SCALE,
+    DEFAULT_TARGET_HEIGHT,
+    EpisodeStatus,
+    StandBalance,
+    StandBalanceInfo,
+)
 
 __all__ = [
     "ACTION_DIM",
+    "DEFAULT_ANG_VEL_SCALE",
+    "DEFAULT_FALL_HEIGHT",
+    "DEFAULT_FALL_UPRIGHT",
+    "DEFAULT_HEIGHT_SCALE",
+    "DEFAULT_TARGET_HEIGHT",
     "IMU_ACC_DIM",
     "IMU_GYRO_DIM",
     "IMU_QUAT_DIM",
     "JOINT_DIM",
     "OBSERVATION_DIM",
     "Action",
+    "EpisodeStatus",
     "Observation",
+    "StandBalance",
+    "StandBalanceInfo",
     "TaskContract",
 ]

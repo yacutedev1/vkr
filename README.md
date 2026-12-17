@@ -1,6 +1,6 @@
 # Каркас Python / MuJoCo для Unitree G1 29 DOF
 
-Локальный каркас сценария A: сцена G1 открывается пакетом `mujoco`, делается шаг физики, порядок суставов берётся из актуаторов модели `0..28`. Есть цикл эпизода, журнал на диск (NPZ), CPU-replay, черновик контракта задачи и визуальное демо для защиты.
+Локальный каркас сценария A: сцена G1 открывается пакетом `mujoco`, делается шаг физики, порядок суставов берётся из актуаторов модели `0..28`. Есть цикл эпизода, журнал на диск (NPZ), CPU-replay, MVP-задача удержания стойки и визуальное демо для защиты.
 
 ROS 2, симулятор `unitree_mujoco`, DDS, Warp и обучение политики в этот каркас не входят. Расчёт идёт на CPU.
 
@@ -12,8 +12,8 @@ ROS 2, симулятор `unitree_mujoco`, DDS, Warp и обучение пол
 | `g1_device` | карта актуаторов модели, чтение `qpos`/`qvel`, запись `ctrl` |
 | `g1_sim` | загрузка сцены, `mj_step`, цикл эпизода, CLI |
 | `g1_twin` | `RunLog`, NPZ save/load, CPU-replay |
-| `g1_task` | черновик контракта: суставы `0..28` + primary IMU; без награды MVP |
-| `g1_demo` | GUI-демо: `mujoco.viewer` / панель, Start/Pause/Reset, Save/Replay NPZ |
+| `g1_task` | контракт (суставы `0..28` + IMU) и MVP `StandBalance` (награда / падение) |
+| `g1_demo` | GUI-демо: выбор задачи, Start/Pause/Reset, reward/return/status, Save/Replay NPZ |
 
 Ассеты скопированы из [unitree_mujoco](https://github.com/unitreerobotics/unitree_mujoco), коммит `1eb6642e3f3fdfb7fb13a9794fd6a2dd93ea0e7d`. Исходные пути и проверка: `src/g1_assets/SOURCE.md`. Лицензия BSD 3-Clause: `src/g1_assets/LICENSE`. XML и meshes не менялись.
 
@@ -48,6 +48,7 @@ python3 -m g1_sim --steps 1 --print-map
 
 ```bash
 python3 -m g1_sim.episode --steps 20 --log /tmp/g1_run.npz
+python3 -m g1_sim.episode --steps 500 --task stand_balance --log /tmp/g1_stand.npz
 python3 -m g1_sim.episode --replay --log /tmp/g1_run.npz --check
 ```
 
@@ -104,31 +105,39 @@ python3 -m g1_demo
 | Одно окно (кадр + кнопки) | `python3 -m g1_demo --mode embedded` |
 | Offscreen PNG без дисплея | `python3 -m g1_demo --mode snapshot -o g1.png` |
 
-В native-режиме: **Space** Start/Pause, **R** Reset, **S** Save NPZ, **L** Replay, **.** шаг, **C** continuous, **T** steps, **1/2** zeros/hold. Статус в панели: `nq`/`nv`/`nu`, `time`, policy, путь журнала.
+В native-режиме: **Space** Start/Pause, **R** Reset, **S** Save NPZ, **L** Replay, **.** шаг, **C** continuous, **T** steps, **1/2** zeros/hold, **B/N** задача `stand_balance` / `none`. Статус в панели: `nq`/`nv`/`nu`, `time`, policy, task, `reward`/`return`/`status`, путь журнала.
 
-CLI `g1_sim.episode` не менялся.
-
-После установки пакета: `g1-sim --steps 10`, `g1-episode --steps 20 --log run.npz`, `g1-demo`.
+После установки пакета: `g1-sim --steps 10`, `g1-episode --steps 20 --log run.npz`, `g1-demo --task stand_balance`.
 
 Ожидаемые размеры скомпилированной сцены: `nq=36`, `nv=35`, `nu=29`. Свободное основание `floating_base_joint` в 29 актуаторов не входит.
 
-Критерий конца эпизода — `max_steps` (награда не нужна). Политика по умолчанию — open-loop нули `ctrl`; `--policy hold` держит `ctrl` после reset.
+### MVP: удержание стойки (`StandBalance`)
 
-Краткий пример журнала, диска и replay:
+Наблюдение и действие как в `TaskContract`. Награда за шаг: upright (ось Z pelvis) + нормированная высота − штраф угловой скорости основания. Конец эпизода — падение (`height` / `upright` ниже порога) или `max_steps`. В демо: выбрать `stand_balance`, Start — в статусе видны `reward`, `return`, `status` (`running` / `fallen` / `max_steps`). ROS, Warp и полный RL trainer не входят (следующий этап).
+
+Критерий конца без задачи — только `max_steps`. Политика по умолчанию — open-loop нули `ctrl`; `--policy hold` держит `ctrl` после reset.
+
+Краткий пример журнала и MVP-метрики:
 
 ```python
 from g1_sim import load_scene, run_episode
-from g1_task import TaskContract
+from g1_task import StandBalance, TaskContract
 from g1_twin import load_run, replay_run, save_run, trajectories_close
 
 model, data = load_scene()
 contract = TaskContract(model)
-log = run_episode(model, data, contract, max_steps=5, policy="zeros")
-save_run("run.npz", log)
-assert trajectories_close(log, replay_run(model, load_run("run.npz")))
-```
+result = run_episode(
+    model, data, contract, max_steps=5, policy="zeros", task_name="none"
+)
+save_run("run.npz", result.run)
+assert trajectories_close(result.run, replay_run(model, load_run("run.npz")))
 
-Черновик наблюдения (`joint_qpos`/`joint_qvel` + `imu_quat`/`imu_gyro`/`imu_acc`) и действия (`ctrl` длины 29) — пакет `g1_task.TaskContract`. Награда и выбор MVP-задачи не входят.
+task = StandBalance(model, contract=contract)
+stand = run_episode(
+    model, data, contract, max_steps=500, policy="zeros", task=task
+)
+print(stand.status, stand.episode_return, stand.steps)
+```
 
 ## Проверка
 

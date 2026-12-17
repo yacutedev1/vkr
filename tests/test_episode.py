@@ -21,8 +21,11 @@ def test_run_episode_zeros_records_log():
     contract = TaskContract(model)
     max_steps = 7
 
-    run = run_episode(model, data, contract, max_steps=max_steps, policy="zeros")
+    result = run_episode(model, data, contract, max_steps=max_steps, policy="zeros")
+    run = result.run
 
+    assert result.status == "max_steps"
+    assert result.task == "none"
     assert run.n_steps == max_steps
     assert run.nu == 29
     assert run.commands.shape == (max_steps, 29)
@@ -43,7 +46,7 @@ def test_run_episode_hold_keeps_ctrl():
     hold[12] = -0.05
     data.ctrl[:] = hold
 
-    run = run_episode(
+    result = run_episode(
         model,
         data,
         contract,
@@ -51,6 +54,7 @@ def test_run_episode_hold_keeps_ctrl():
         policy="hold",
         reset=False,
     )
+    run = result.run
 
     assert run.n_steps == 4
     assert np.allclose(run.commands, hold)
@@ -59,7 +63,7 @@ def test_run_episode_hold_keeps_ctrl():
 def test_runlog_npz_roundtrip_and_file_replay(tmp_path: Path):
     model, data = load_scene()
     contract = TaskContract(model)
-    recorded = run_episode(model, data, contract, max_steps=5, policy="zeros")
+    recorded = run_episode(model, data, contract, max_steps=5, policy="zeros").run
 
     path = tmp_path / "episode.npz"
     save_run(path, recorded)
@@ -83,13 +87,13 @@ def test_episode_uses_model_actuator_order():
         seen.append((t, obs.joint_qpos.copy()))
         return contract.make_action(np.zeros(29))
 
-    run = run_episode(
+    result = run_episode(
         model,
         data,
         contract,
         max_steps=3,
         action_fn=capture,
     )
-    assert run.n_steps == 3
+    assert result.run.n_steps == 3
     assert [t for t, _ in seen] == [0, 1, 2]
     assert seen[0][1].shape == (29,)

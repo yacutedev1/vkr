@@ -15,11 +15,13 @@ import numpy as np
 from g1_assets import SCENE_XML
 from g1_sim.episode import reset_episode
 from g1_sim.sim import load_scene, step
-from g1_task import TaskContract
+from g1_task import StandBalance, TaskContract
 from g1_twin import RunLog, load_run, replay_run, save_run
 
 PolicyName = Literal["zeros", "hold"]
 RunMode = Literal["continuous", "steps"]
+TaskName = Literal["none", "stand_balance"]
+EpisodeUIStatus = Literal["idle", "running", "paused", "fallen", "max_steps", "replay_done"]
 
 
 @dataclass(frozen=True)
@@ -34,8 +36,14 @@ class DemoStatus:
     time: float
     policy: PolicyName
     mode: RunMode
+    task: TaskName
     steps_target: int
     steps_done: int
+    last_reward: float
+    episode_return: float
+    episode_status: EpisodeUIStatus
+    upright: float
+    height: float
     log_path: str
     scene_path: str
     message: str = ""
@@ -50,19 +58,27 @@ class DemoController:
         log_path: Path | str = Path("demo_run.npz"),
         policy: PolicyName = "zeros",
         mode: RunMode = "continuous",
+        task: TaskName = "none",
         steps_target: int = 100,
     ) -> None:
         self.model: mujoco.MjModel | None = None
         self.data: mujoco.MjData | None = None
         self.contract: TaskContract | None = None
+        self.stand_task: StandBalance | None = None
         self.scene_path = Path(SCENE_XML)
         self.log_path = Path(log_path)
         self.policy: PolicyName = policy
         self.mode: RunMode = mode
+        self.task_name: TaskName = task
         self.steps_target = max(0, int(steps_target))
         self.steps_done = 0
         self.running = False
         self.message = ""
+        self.last_reward = 0.0
+        self.episode_return = 0.0
+        self.episode_status: EpisodeUIStatus = "idle"
+        self.upright = 0.0
+        self.height = 0.0
         self._hold_ctrl: np.ndarray | None = None
         self._initial_qpos: np.ndarray | None = None
         self._initial_qvel: np.ndarray | None = None
@@ -73,12 +89,30 @@ class DemoController:
         self._replay_commands: np.ndarray | None = None
         self._replay_index = 0
 
+    def _ensure_task(self) -> None:
+        if self.model is None or self.contract is None:
+            self.stand_task = None
+            return
+        if self.task_name == "stand_balance":
+            self.stand_task = StandBalance(self.model, contract=self.contract)
+        else:
+            self.stand_task = None
+
+    def _sync_metrics_from_data(self) -> None:
+        if self.data is None or self.stand_task is None:
+            self.upright = 0.0
+            self.height = 0.0
+            return
+        self.upright = self.stand_task.upright(self.data)
+        self.height = self.stand_task.height(self.data)
+
     def load(self, xml_path: Path | str | None = None) -> DemoStatus:
         """Загрузить (или перезагрузить) сцену G1."""
         path = Path(xml_path) if xml_path is not None else SCENE_XML
         self.model, self.data = load_scene(path)
         self.scene_path = Path(path)
         self.contract = TaskContract(self.model)
+        self._ensure_task()
         self.reset()
         self.message = f"loaded {self.scene_path.name}"
         return self.status()
@@ -100,6 +134,10 @@ class DemoController:
         self._replay_index = 0
         self.steps_done = 0
         self.running = False
+        self.last_reward = 0.0
+        self.episode_return = 0.0
+        self.episode_status = "idle"
+        self._sync_metrics_from_data()
         self.message = "reset"
         return self.status()
 
@@ -110,6 +148,15 @@ class DemoController:
         if self.data is not None:
             self._hold_ctrl = np.array(self.data.ctrl, dtype=float, copy=True)
         self.message = f"policy={policy}"
+        return self.status()
+
+    def set_task(self, task: TaskName) -> DemoStatus:
+        if task not in ("none", "stand_balance"):
+            raise ValueError(f"unknown task {task!r}")
+        self.task_name = task
+        self._ensure_task()
+        self._sync_metrics_from_data()
+        self.message = f"task={task}"
         return self.status()
 
     def set_mode(self, mode: RunMode, steps_target: int | None = None) -> DemoStatus:
@@ -128,12 +175,18 @@ class DemoController:
         if self.mode == "steps" and self.steps_done >= self.steps_target:
             self.message = "steps target already reached; reset first"
             return self.status()
+        if self.episode_status == "fallen":
+            self.message = "fallen; reset first"
+            return self.status()
         self.running = True
+        self.episode_status = "running"
         self.message = "running"
         return self.status()
 
     def pause(self) -> DemoStatus:
         self.running = False
+        if self.episode_status == "running":
+            self.episode_status = "paused"
         self.message = "paused"
         return self.status()
 
@@ -157,12 +210,14 @@ class DemoController:
             return False
         if self.mode == "steps" and self.steps_done >= self.steps_target:
             self.running = False
+            self.episode_status = "max_steps"
             self.message = "steps target reached"
             return False
         if self._replay_commands is not None and self._replay_index >= len(
             self._replay_commands
         ):
             self.running = False
+            self.episode_status = "replay_done"
             self.message = "replay finished"
             return False
 
@@ -176,8 +231,20 @@ class DemoController:
         self.steps_done += 1
         if self._replay_commands is not None:
             self._replay_index += 1
+
+        if self.stand_task is not None:
+            self.last_reward = float(self.stand_task.reward(self.data))
+            self.episode_return += self.last_reward
+            self._sync_metrics_from_data()
+            if self.stand_task.fallen(self.data):
+                self.running = False
+                self.episode_status = "fallen"
+                self.message = "fallen"
+                return True
+
         if self.mode == "steps" and self.steps_done >= self.steps_target:
             self.running = False
+            self.episode_status = "max_steps"
             self.message = "steps target reached"
         return True
 
@@ -188,12 +255,20 @@ class DemoController:
             return self.status()
         was_running = self.running
         prev_mode = self.mode
+        prev_status = self.episode_status
         self.running = True
         self.mode = "continuous"
         self.tick()
         self.mode = prev_mode
         self.running = was_running
-        if not was_running:
+        if self.episode_status not in ("fallen", "max_steps", "replay_done"):
+            if was_running:
+                self.episode_status = "running"
+            elif prev_status == "running":
+                self.episode_status = "paused"
+            elif self.episode_status == "idle" and self.steps_done > 0:
+                self.episode_status = "paused"
+        if not was_running and self.episode_status not in ("fallen", "max_steps"):
             self.message = "stepped once"
         return self.status()
 
@@ -258,6 +333,10 @@ class DemoController:
             self._replay_commands = None
             self._replay_index = 0
             self.running = False
+            self.last_reward = 0.0
+            self.episode_return = 0.0
+            self.episode_status = "replay_done"
+            self._sync_metrics_from_data()
             self.message = f"replay applied {src.name} ({run.n_steps} steps)"
             return self.status()
 
@@ -277,6 +356,10 @@ class DemoController:
         self.steps_done = 0
         self.running = False
         self.mode = "continuous"
+        self.last_reward = 0.0
+        self.episode_return = 0.0
+        self.episode_status = "idle"
+        self._sync_metrics_from_data()
         self.message = f"replay armed {src.name} ({run.n_steps} steps); press Start"
         return self.status()
 
@@ -291,8 +374,14 @@ class DemoController:
             time=float(self.data.time) if self.data is not None else 0.0,
             policy=self.policy,
             mode=self.mode,
+            task=self.task_name,
             steps_target=self.steps_target,
             steps_done=self.steps_done,
+            last_reward=float(self.last_reward),
+            episode_return=float(self.episode_return),
+            episode_status=self.episode_status,
+            upright=float(self.upright),
+            height=float(self.height),
             log_path=str(self.log_path),
             scene_path=str(self.scene_path),
             message=self.message,

@@ -43,6 +43,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="open-loop политика",
     )
     parser.add_argument(
+        "--task",
+        choices=("none", "stand_balance"),
+        default="none",
+        help="MVP-задача: none или stand_balance (награда/падение в UI)",
+    )
+    parser.add_argument(
         "--run-mode",
         choices=("continuous", "steps"),
         default="continuous",
@@ -88,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
             log_path=args.log,
             policy=args.policy,
             mode=args.run_mode,
+            task=args.task,
             steps_target=args.steps,
         )
 
@@ -97,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
         log_path=args.log,
         policy=args.policy,
         mode=args.run_mode,
+        task=args.task,
         steps_target=args.steps,
         panel=not args.no_panel,
     )
