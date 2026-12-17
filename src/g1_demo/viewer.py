@@ -9,32 +9,36 @@ from pathlib import Path
 import mujoco
 from mujoco import viewer as mj_viewer
 
-from g1_demo.controller import DemoController
+from g1_demo.camera import apply_camera_preset
+from g1_demo.controller import JOINT_GROUPS, DemoController
 from g1_demo.panel import run_companion_panel
 
 
 _HELP = """
-G1 Visual Demo — mujoco.viewer (passive)
-  Space  Start / Pause
-  R      Reset
-  S      Save RunLog (NPZ)
-  L      Replay from log path
-  M      Compare replay (metrics summary)
-  .      Single step
-  C      Continuous mode
-  T      Steps mode
-  1/2/3  Policy zeros / hold / mlp
-  B/N    Task stand_balance / none
-  Q      Quit (close window)
+Визуальное демо G1 — mujoco.viewer (passive)
+  Пробел  Старт / Пауза
+  R       Перезапуск (полный сброс)
+  S       Сохранить RunLog (NPZ)
+  L       Replay из пути журнала
+  M       Сравнить replay (метрики)
+  .       Один шаг
+  C       Непрерывный режим
+  T       Режим шагов
+  1/2/3/4 Политика нули / hold / mlp / ручная
+  B/N     Задача стойка / нет
+  F/G/H/J Камера: спереди / сбоку / сверху / по умолчанию
+  -/=     Скорость 0.25× / 1× ; 0 → 2×
+  E       Эксперимент (артефакты в experiment_out)
+  Q       Выход (закрыть окно)
 """
 
 
-def _apply_command(ctrl: DemoController, msg: dict) -> None:
+def _apply_command(ctrl: DemoController, msg: dict, cam: object | None = None) -> None:
     cmd = msg.get("cmd")
     if cmd == "load":
         ctrl.load()
-    elif cmd == "reset":
-        ctrl.reset()
+    elif cmd in ("restart", "reset"):
+        ctrl.restart()
     elif cmd == "start":
         ctrl.start()
     elif cmd == "pause":
@@ -64,9 +68,61 @@ def _apply_command(ctrl: DemoController, msg: dict) -> None:
     elif cmd == "compare":
         path = msg.get("path")
         ctrl.compare_replay(path)
+    elif cmd == "set_sim_speed":
+        ctrl.set_sim_speed(float(msg.get("speed", 1.0)))
+    elif cmd == "set_camera":
+        preset = msg.get("preset", "default")
+        ctrl.set_camera_preset(preset)
+        if cam is not None:
+            apply_camera_preset(cam, preset)
+    elif cmd == "set_joint_group":
+        ctrl.set_joint_group(str(msg.get("group", "left_leg")))
+    elif cmd == "set_joint_slider":
+        slot = int(msg.get("slot", 0))
+        start, end = JOINT_GROUPS[ctrl.joint_group]
+        idx = start + slot
+        if idx < end:
+            ctrl.set_joint_target(idx, float(msg.get("value", 0.0)))
+    elif cmd == "apply_manual":
+        ctrl.apply_manual_targets()
+    elif cmd == "capture_before":
+        ctrl.capture_before_eval()
+    elif cmd == "run_after":
+        ctrl.run_after_policy_eval()
+    elif cmd == "run_experiment":
+        ctrl.set_seed(int(msg.get("seed", ctrl.seed)))
+        if msg.get("steps_target") is not None:
+            ctrl.set_mode("steps", steps_target=int(msg["steps_target"]))
+        ckpt = msg.get("checkpoint")
+        ctrl.run_experiment(
+            out_dir=msg.get("out_dir", "experiment_out"),
+            checkpoint=ckpt if ckpt else None,
+        )
+    elif cmd == "add_prop":
+        ctrl.add_prop(msg.get("prop_type", "box"))
+    elif cmd == "remove_prop":
+        ctrl.remove_selected_prop()
+    elif cmd == "select_prop":
+        ctrl.select_prop(str(msg.get("prop_id", "")))
+    elif cmd == "update_prop":
+        ctrl.update_selected_prop(
+            x=msg.get("x"),
+            y=msg.get("y"),
+            z=msg.get("z"),
+            sx=msg.get("sx"),
+            sy=msg.get("sy"),
+            sz=msg.get("sz"),
+            yaw_deg=msg.get("yaw_deg"),
+        )
+    elif cmd == "apply_props":
+        ctrl.apply_props()
+    elif cmd == "save_props":
+        ctrl.save_props(msg.get("path"))
+    elif cmd == "load_props":
+        ctrl.load_props(msg.get("path"))
     elif cmd == "quit":
         ctrl.pause()
-        ctrl.message = "panel closed"
+        ctrl.message = "панель закрыта"
 
 
 def run_native_viewer(
@@ -80,7 +136,7 @@ def run_native_viewer(
     checkpoint_path: Path | str | None = None,
 ) -> int:
     """Запуск ``mujoco.viewer.launch_passive`` и опциональной панели dearpygui."""
-    init_policy = "zeros" if policy == "mlp" else policy
+    init_policy = "zeros" if policy in ("mlp", "manual") else policy
     ctrl = DemoController(
         log_path=log_path,
         policy=init_policy,  # type: ignore[arg-type]
@@ -89,17 +145,19 @@ def run_native_viewer(
         steps_target=steps_target,
     )
     ctrl.load()
+    ctrl.viewer_reload_requested = False
     if checkpoint_path is not None:
         ctrl.load_checkpoint(checkpoint_path)
     assert ctrl.model is not None and ctrl.data is not None
 
     print(_HELP.strip())
-    print(f"scene={ctrl.scene_path}")
+    print(f"сцена={ctrl.scene_path}")
     print(
         f"nq={ctrl.model.nq} nv={ctrl.model.nv} nu={ctrl.model.nu} "
-        f"policy={ctrl.policy} log={ctrl.log_path}"
+        f"политика={ctrl.policy} лог={ctrl.log_path}"
         + (f" ckpt={ctrl.checkpoint_path}" if ctrl.checkpoint_path else "")
     )
+    print("После «Применить к физике» окно viewer пересоздаётся (props).")
 
     cmd_q: Queue | None = None
     status_q: Queue | None = None
@@ -108,7 +166,7 @@ def run_native_viewer(
         try:
             import dearpygui  # noqa: F401
         except ImportError:
-            print("dearpygui not installed — keyboard-only controls")
+            print("dearpygui не установлен — только клавиатура")
             panel = False
     if panel:
         cmd_q = Queue()
@@ -120,17 +178,20 @@ def run_native_viewer(
         )
         panel_proc.start()
 
+    cam_holder: dict[str, object] = {}
+    user_quit = False
+
     def key_callback(keycode: int) -> None:
-        # GLFW keycodes: printable ASCII for letters when unmodified
         try:
             ch = chr(keycode)
         except ValueError:
             return
         ch = ch.lower()
+        cam = cam_holder.get("cam")
         if ch == " ":
             ctrl.toggle_run()
         elif ch == "r":
-            ctrl.reset()
+            ctrl.restart()
         elif ch == "s":
             ctrl.save_runlog()
         elif ch == "l":
@@ -151,56 +212,90 @@ def run_native_viewer(
             if ctrl.mlp_policy is not None:
                 ctrl.set_policy("mlp")
             else:
-                ctrl.message = "mlp: load checkpoint first"
+                ctrl.message = "mlp: сначала загрузите чекпоинт"
+        elif ch == "4":
+            ctrl.set_policy("manual")
         elif ch == "b":
             ctrl.set_task("stand_balance")
         elif ch == "n":
             ctrl.set_task("none")
+        elif ch == "v":
+            ctrl.set_task("avoid_obstacles")
+        elif ch == "f" and cam is not None:
+            ctrl.set_camera_preset("front")
+            apply_camera_preset(cam, "front")
+        elif ch == "g" and cam is not None:
+            ctrl.set_camera_preset("side")
+            apply_camera_preset(cam, "side")
+        elif ch == "h" and cam is not None:
+            ctrl.set_camera_preset("top")
+            apply_camera_preset(cam, "top")
+        elif ch == "j" and cam is not None:
+            ctrl.set_camera_preset("default")
+            apply_camera_preset(cam, "default")
+        elif ch == "-":
+            ctrl.set_sim_speed(0.25)
+        elif ch == "=":
+            ctrl.set_sim_speed(1.0)
+        elif ch == "0":
+            ctrl.set_sim_speed(2.0)
+        elif ch == "e":
+            ctrl.run_experiment(out_dir="experiment_out")
 
-    last = time.time()
-    with mj_viewer.launch_passive(
-        ctrl.model,
-        ctrl.data,
-        key_callback=key_callback,
-    ) as handle:
-        # Ракурс на весь G1 (голова + ноги), удобный для демо.
-        handle.cam.lookat[:] = [0.0, 0.0, 0.8]
-        handle.cam.distance = 3.5
-        handle.cam.azimuth = 135.0
-        handle.cam.elevation = -20.0
-        if status_q is not None:
-            status_q.put(ctrl.status())
-        while handle.is_running():
-            if cmd_q is not None:
-                try:
-                    while True:
-                        msg = cmd_q.get_nowait()
-                        if msg.get("cmd") == "quit":
-                            pass
-                        else:
-                            _apply_command(ctrl, msg)
-                except Exception:
-                    pass
-
-            now = time.time()
-            if ctrl.running and ctrl.model is not None:
-                dt = float(ctrl.model.opt.timestep)
-                while last + dt <= now:
-                    if not ctrl.tick():
-                        break
-                    last += dt
-                if not ctrl.running:
-                    last = now
-            else:
-                last = now
-
-            handle.sync()
+    while not user_quit:
+        assert ctrl.model is not None and ctrl.data is not None
+        ctrl.viewer_reload_requested = False
+        last = time.time()
+        with mj_viewer.launch_passive(
+            ctrl.model,
+            ctrl.data,
+            key_callback=key_callback,
+        ) as handle:
+            cam_holder["cam"] = handle.cam
+            apply_camera_preset(handle.cam, ctrl.camera_preset)
             if status_q is not None:
-                try:
-                    status_q.put_nowait(ctrl.status())
-                except Exception:
-                    pass
-            time.sleep(0.001)
+                status_q.put(ctrl.status())
+            while handle.is_running():
+                if cmd_q is not None:
+                    try:
+                        while True:
+                            msg = cmd_q.get_nowait()
+                            if msg.get("cmd") == "quit":
+                                user_quit = True
+                            else:
+                                _apply_command(ctrl, msg, cam=handle.cam)
+                    except Exception:
+                        pass
+
+                if ctrl.viewer_reload_requested:
+                    print("перезапуск viewer после обновления props…")
+                    break
+
+                now = time.time()
+                if ctrl.running and ctrl.model is not None:
+                    dt = float(ctrl.model.opt.timestep) / max(ctrl.sim_speed, 1e-6)
+                    while last + dt <= now:
+                        if not ctrl.tick():
+                            break
+                        last += dt
+                    if not ctrl.running:
+                        last = now
+                else:
+                    last = now
+
+                handle.sync()
+                if status_q is not None:
+                    try:
+                        status_q.put_nowait(ctrl.status())
+                    except Exception:
+                        pass
+                time.sleep(0.001)
+
+            if not handle.is_running() and not ctrl.viewer_reload_requested:
+                user_quit = True
+
+        if not ctrl.viewer_reload_requested:
+            break
 
     if panel_proc is not None and panel_proc.is_alive():
         panel_proc.terminate()

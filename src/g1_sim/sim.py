@@ -84,6 +84,34 @@ def load_scene(xml_path: Path | str | None = None) -> tuple[mujoco.MjModel, mujo
     return model, data
 
 
+def load_scene_from_xml_string(
+    xml: str,
+    *,
+    assets_dir: Path | str | None = None,
+) -> tuple[mujoco.MjModel, mujoco.MjData]:
+    """Собрать модель из MJCF-строки; assets (include/meshes) из ``assets_dir``.
+
+    Нужно для compose сцены с props: include ``g1_29dof.xml`` и STL резолвятся
+    через in-memory asset map (как в frozen-режиме).
+    """
+    root = Path(assets_dir) if assets_dir is not None else SCENE_XML.parent
+    assert_not_inside_zip(root, *_frozen_roots())
+    # _asset_map_for_scene ожидает путь к scene-файлу внутри каталога ассетов.
+    scene_anchor = root / "scene_29dof.xml"
+    if not scene_anchor.is_file():
+        scene_anchor = root
+        assets = {
+            p.relative_to(root).as_posix(): p.read_bytes()
+            for p in root.rglob("*")
+            if p.is_file() and p.suffix.lower() not in {".py", ".pyc", ".pyo"}
+        }
+    else:
+        assets = _asset_map_for_scene(scene_anchor)
+    model = mujoco.MjModel.from_xml_string(xml, assets)
+    data = mujoco.MjData(model)
+    return model, data
+
+
 def step(
     model: mujoco.MjModel,
     data: mujoco.MjData,

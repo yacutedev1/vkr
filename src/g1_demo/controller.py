@@ -13,9 +13,20 @@ import mujoco
 import numpy as np
 
 from g1_assets import SCENE_XML
+from g1_demo.camera import CAMERA_PRESETS, CameraPreset
+from g1_demo.props import (
+    Prop,
+    PropLayout,
+    PropType,
+    default_prop,
+    load_layout,
+    load_scene_with_props,
+    save_layout,
+)
 from g1_sim.episode import reset_episode
-from g1_sim.sim import load_scene, step
-from g1_task import StandBalance, TaskContract
+from g1_sim.sim import step
+from g1_task import AvoidObstacles, StandBalance, TaskContract
+from g1_task.contract import ACTION_DIM
 from g1_train import MlpPolicy
 from g1_twin import (
     DiscrepancyMetrics,
@@ -26,10 +37,17 @@ from g1_twin import (
     save_run,
 )
 
-PolicyName = Literal["zeros", "hold", "mlp"]
+PolicyName = Literal["zeros", "hold", "mlp", "manual"]
 RunMode = Literal["continuous", "steps"]
-TaskName = Literal["none", "stand_balance"]
+TaskName = Literal["none", "stand_balance", "avoid_obstacles"]
 EpisodeUIStatus = Literal["idle", "running", "paused", "fallen", "max_steps", "replay_done"]
+JOINT_GROUPS: dict[str, tuple[int, int]] = {
+    "left_leg": (0, 6),
+    "right_leg": (6, 12),
+    "waist": (12, 15),
+    "left_arm": (15, 22),
+    "right_arm": (22, 29),
+}
 
 
 @dataclass(frozen=True)
@@ -56,6 +74,27 @@ class DemoStatus:
     scene_path: str
     checkpoint_path: str
     message: str = ""
+    sim_speed: float = 1.0
+    seed: int = 0
+    control_hz: float = 0.0
+    observation_dim: int = 0
+    action_dim: int = 0
+    fallen: bool = False
+    camera_preset: str = "default"
+    obs_preview: str = ""
+    contract_summary: str = ""
+    before_return: float = 0.0
+    before_status: str = ""
+    after_return: float = 0.0
+    after_status: str = ""
+    policy_compare: str = ""
+    experiment_dir: str = ""
+    experiment_summary: str = ""
+    joint_group: str = "left_leg"
+    props_summary: str = ""
+    selected_prop_id: str = ""
+    props_count: int = 0
+    props_dirty: bool = False
 
 
 class DemoController:
@@ -74,8 +113,13 @@ class DemoController:
         self.model: mujoco.MjModel | None = None
         self.data: mujoco.MjData | None = None
         self.contract: TaskContract | None = None
-        self.stand_task: StandBalance | None = None
+        self.stand_task: StandBalance | AvoidObstacles | None = None
         self.scene_path = Path(SCENE_XML)
+        self.props_layout = PropLayout()
+        self.selected_prop_id = ""
+        self.props_dirty = False
+        self.viewer_reload_requested = False
+        self.props_path = Path("props_layout.json")
         self.log_path = Path(log_path)
         self.policy: PolicyName = policy
         self.mode: RunMode = mode
@@ -102,6 +146,20 @@ class DemoController:
         self._replay_index = 0
         self.last_compare_metrics: DiscrepancyMetrics | None = None
         self.last_compare_report: dict[str, Any] | None = None
+        self.seed = 0
+        self.sim_speed = 1.0
+        self.camera_preset: CameraPreset = "default"
+        self.joint_group = "left_leg"
+        self.joint_targets = np.zeros(ACTION_DIM, dtype=float)
+        self.before_return = 0.0
+        self.before_status = ""
+        self.before_steps = 0
+        self.after_return = 0.0
+        self.after_status = ""
+        self.after_steps = 0
+        self.policy_compare = ""
+        self.last_experiment_dir = ""
+        self.last_experiment_summary = ""
 
     def _ensure_task(self) -> None:
         if self.model is None or self.contract is None:
@@ -109,6 +167,12 @@ class DemoController:
             return
         if self.task_name == "stand_balance":
             self.stand_task = StandBalance(self.model, contract=self.contract)
+        elif self.task_name == "avoid_obstacles":
+            self.stand_task = AvoidObstacles(
+                self.model,
+                contract=self.contract,
+                n_props=len(self.props_layout.props),
+            )
         else:
             self.stand_task = None
 
@@ -121,23 +185,37 @@ class DemoController:
         self.height = self.stand_task.height(self.data)
 
     def load(self, xml_path: Path | str | None = None) -> DemoStatus:
-        """Загрузить (или перезагрузить) сцену G1."""
+        """Загрузить (или перезагрузить) сцену G1 с текущим layout props."""
         path = Path(xml_path) if xml_path is not None else SCENE_XML
-        self.model, self.data = load_scene(path)
         self.scene_path = Path(path)
+        self.model, self.data = load_scene_with_props(
+            self.props_layout, base_scene=self.scene_path
+        )
         self.contract = TaskContract(self.model)
         self._ensure_task()
+        self.props_dirty = False
+        self.viewer_reload_requested = True
         self.reset()
-        self.message = f"loaded {self.scene_path.name}"
+        n = len(self.props_layout.props)
+        self.message = f"loaded {self.scene_path.name} (props={n})"
         return self.status()
 
     def reset(self) -> DemoStatus:
-        """Сброс состояния и буфера журнала."""
+        """Сброс состояния и буфера журнала (синоним полного перезапуска симуляции)."""
+        return self.restart()
+
+    def restart(self) -> DemoStatus:
+        """Полный перезапуск симуляции без закрытия окна.
+
+        Сбрасывает MuJoCo state к начальной позе, очищает буфер RunLog,
+        таймер/шаги и метрики эпизода. Окно viewer/панели остаётся открытым.
+        """
         if self.model is None or self.data is None or self.contract is None:
             self.message = "scene not loaded"
             return self.status()
         reset_episode(self.model, self.data)
         self._hold_ctrl = np.array(self.data.ctrl, dtype=float, copy=True)
+        self.joint_targets = np.array(self.data.ctrl, dtype=float, copy=True)
         self._initial_qpos = np.array(self.data.qpos, dtype=float, copy=True)
         self._initial_qvel = np.array(self.data.qvel, dtype=float, copy=True)
         self._commands.clear()
@@ -154,18 +232,81 @@ class DemoController:
         self.episode_return = 0.0
         self.episode_status = "idle"
         self._sync_metrics_from_data()
-        self.message = "reset"
+        self.message = "restarted"
         return self.status()
 
     def set_policy(self, policy: PolicyName) -> DemoStatus:
-        if policy not in ("zeros", "hold", "mlp"):
+        if policy not in ("zeros", "hold", "mlp", "manual"):
             raise ValueError(f"unknown policy {policy!r}")
         if policy == "mlp" and self.mlp_policy is None:
             raise ValueError("mlp policy requires load_checkpoint() first")
         self.policy = policy
         if self.data is not None:
             self._hold_ctrl = np.array(self.data.ctrl, dtype=float, copy=True)
+            if policy == "manual":
+                self.joint_targets = np.array(self.data.ctrl, dtype=float, copy=True)
         self.message = f"policy={policy}"
+        return self.status()
+
+    def set_seed(self, seed: int) -> DemoStatus:
+        self.seed = int(seed)
+        np.random.seed(self.seed)
+        self.message = f"seed={self.seed}"
+        return self.status()
+
+    def set_sim_speed(self, speed: float) -> DemoStatus:
+        allowed = (0.25, 1.0, 2.0)
+        value = float(speed)
+        if value not in allowed:
+            raise ValueError(f"sim_speed must be one of {allowed}, got {speed!r}")
+        self.sim_speed = value
+        self.message = f"sim_speed={self.sim_speed}x"
+        return self.status()
+
+    def set_camera_preset(self, preset: CameraPreset) -> DemoStatus:
+        if preset not in CAMERA_PRESETS:
+            raise ValueError(f"unknown camera preset {preset!r}")
+        self.camera_preset = preset
+        self.message = f"camera={preset}"
+        return self.status()
+
+    def set_joint_group(self, group: str) -> DemoStatus:
+        if group not in JOINT_GROUPS:
+            raise ValueError(f"unknown joint group {group!r}")
+        self.joint_group = group
+        self.message = f"joint_group={group}"
+        return self.status()
+
+    def set_joint_target(self, index: int, value: float) -> DemoStatus:
+        if self.model is None:
+            self.message = "scene not loaded"
+            return self.status()
+        idx = int(index)
+        if idx < 0 or idx >= self.model.nu:
+            raise ValueError(f"joint index {idx} out of range")
+        self.joint_targets[idx] = float(value)
+        self.message = f"joint[{idx}]={value:.3f}"
+        return self.status()
+
+    def set_joint_targets(self, values: np.ndarray | list[float]) -> DemoStatus:
+        arr = np.asarray(values, dtype=float)
+        if arr.shape != (ACTION_DIM,):
+            raise ValueError(f"joint targets shape {arr.shape} != ({ACTION_DIM},)")
+        self.joint_targets = arr.copy()
+        self.message = "joint targets updated"
+        return self.status()
+
+    def apply_manual_targets(self) -> DemoStatus:
+        """Записать текущие joint targets в ``data.ctrl`` (пауза / manual)."""
+        if self.model is None or self.data is None:
+            self.message = "scene not loaded"
+            return self.status()
+        self.data.ctrl[:] = self.joint_targets
+        mujoco.mj_forward(self.model, self.data)
+        self.policy = "manual"
+        self._hold_ctrl = np.array(self.joint_targets, dtype=float, copy=True)
+        self._sync_metrics_from_data()
+        self.message = "manual targets applied"
         return self.status()
 
     def load_checkpoint(self, path: Path | str) -> DemoStatus:
@@ -179,13 +320,124 @@ class DemoController:
         return self.status()
 
     def set_task(self, task: TaskName) -> DemoStatus:
-        if task not in ("none", "stand_balance"):
+        if task not in ("none", "stand_balance", "avoid_obstacles"):
             raise ValueError(f"unknown task {task!r}")
         self.task_name = task
         self._ensure_task()
         self._sync_metrics_from_data()
-        self.message = f"task={task}"
+        if task == "avoid_obstacles":
+            self.message = (
+                f"task=avoid_obstacles (stub обхода, props={len(self.props_layout.props)})"
+            )
+        else:
+            self.message = f"task={task}"
         return self.status()
+
+    def add_prop(self, prop_type: PropType = "box") -> DemoStatus:
+        prop_id = self.props_layout.next_id(prop_type)
+        prop = default_prop(prop_type, prop_id)
+        self.props_layout.add(prop)
+        self.selected_prop_id = prop.id
+        self.props_dirty = True
+        self.message = f"добавлен {prop.type} id={prop.id} (нужно «Применить к физике»)"
+        return self.status()
+
+    def remove_selected_prop(self) -> DemoStatus:
+        if not self.selected_prop_id:
+            self.message = "объект не выбран"
+            return self.status()
+        removed = self.props_layout.remove(self.selected_prop_id)
+        if removed:
+            self.props_dirty = True
+            self.message = f"удалён {self.selected_prop_id}"
+            self.selected_prop_id = (
+                self.props_layout.props[-1].id if self.props_layout.props else ""
+            )
+        else:
+            self.message = "объект не найден"
+        return self.status()
+
+    def select_prop(self, prop_id: str) -> DemoStatus:
+        prop = self.props_layout.get(prop_id)
+        if prop is None:
+            self.message = f"нет объекта {prop_id}"
+            return self.status()
+        self.selected_prop_id = prop.id
+        self.message = f"выбран {prop.id} ({prop.type})"
+        return self.status()
+
+    def update_selected_prop(
+        self,
+        *,
+        x: float | None = None,
+        y: float | None = None,
+        z: float | None = None,
+        sx: float | None = None,
+        sy: float | None = None,
+        sz: float | None = None,
+        yaw_deg: float | None = None,
+    ) -> DemoStatus:
+        prop = self.props_layout.get(self.selected_prop_id)
+        if prop is None:
+            self.message = "объект не выбран"
+            return self.status()
+        pos = list(prop.pos)
+        size = list(prop.size)
+        if x is not None:
+            pos[0] = float(x)
+        if y is not None:
+            pos[1] = float(y)
+        if z is not None:
+            pos[2] = float(z)
+        if sx is not None:
+            size[0] = float(sx)
+        if sy is not None:
+            size[1] = float(sy)
+        if sz is not None:
+            size[2] = float(sz)
+        yaw = prop.yaw_deg if yaw_deg is None else float(yaw_deg)
+        updated = Prop(
+            id=prop.id,
+            type=prop.type,
+            pos=(pos[0], pos[1], pos[2]),
+            size=(size[0], size[1], size[2]),
+            yaw_deg=yaw,
+            rgba=prop.rgba,
+        )
+        for i, p in enumerate(self.props_layout.props):
+            if p.id == prop.id:
+                self.props_layout.props[i] = updated
+                break
+        self.props_dirty = True
+        self.message = f"изменён {updated.id} (нужно «Применить к физике»)"
+        return self.status()
+
+    def apply_props(self) -> DemoStatus:
+        """Пересобрать MjModel с props (физика/коллизии). Viewer нужно relaunch."""
+        st = self.load(self.scene_path)
+        self.message = (
+            f"физика обновлена, props={len(self.props_layout.props)}; "
+            "viewer перезапускается"
+        )
+        return st
+
+    def save_props(self, path: Path | str | None = None) -> DemoStatus:
+        out = Path(path) if path is not None else self.props_path
+        saved = save_layout(out, self.props_layout)
+        self.props_path = saved
+        self.message = f"layout сохранён {saved}"
+        return self.status()
+
+    def load_props(self, path: Path | str | None = None) -> DemoStatus:
+        src = Path(path) if path is not None else self.props_path
+        self.props_layout = load_layout(src)
+        self.props_path = src
+        self.selected_prop_id = (
+            self.props_layout.props[0].id if self.props_layout.props else ""
+        )
+        self.props_dirty = True
+        self.message = f"layout загружен {src.name} (n={len(self.props_layout.props)})"
+        return self.apply_props()
 
     def set_mode(self, mode: RunMode, steps_target: int | None = None) -> DemoStatus:
         if mode not in ("continuous", "steps"):
@@ -201,10 +453,10 @@ class DemoController:
             self.message = "scene not loaded"
             return self.status()
         if self.mode == "steps" and self.steps_done >= self.steps_target:
-            self.message = "steps target already reached; reset first"
+            self.message = "steps target already reached; restart first"
             return self.status()
         if self.episode_status == "fallen":
-            self.message = "fallen; reset first"
+            self.message = "fallen; restart first"
             return self.status()
         self.running = True
         self.episode_status = "running"
@@ -236,6 +488,8 @@ class DemoController:
         if self.policy == "hold":
             assert self._hold_ctrl is not None
             return np.asarray(self._hold_ctrl, dtype=float)
+        if self.policy == "manual":
+            return np.asarray(self.joint_targets, dtype=float)
         return np.zeros(self.model.nu, dtype=float)
 
     def tick(self) -> bool:
@@ -453,8 +707,102 @@ class DemoController:
             return ""
         return format_text_report(self.last_compare_report)
 
+    def contract_summary_text(self) -> str:
+        if self.model is None or self.contract is None:
+            return "контракт: сцена не загружена"
+        hz = 1.0 / float(self.model.opt.timestep)
+        return (
+            f"obs_dim={self.contract.observation_dim}  "
+            f"action_dim={self.contract.action_dim}\n"
+            f"control_hz={hz:.3f}  dt={float(self.model.opt.timestep):.6f}\n"
+            f"joints=0..{self.contract.action_dim - 1} (g1_29dof)"
+        )
+
+    def obs_preview_text(self) -> str:
+        if self.data is None or self.contract is None:
+            return "obs: —"
+        obs = self.contract.observe(self.data)
+        vec = obs.as_vector()
+        head = " ".join(f"{x:.2f}" for x in vec[:8])
+        return (
+            f"obs[{len(vec)}]: [{head} …]\n"
+            f"imu_quat={np.array2string(obs.imu_quat, precision=2)}\n"
+            f"gyro={np.array2string(obs.imu_gyro, precision=2)} "
+            f"acc={np.array2string(obs.imu_acc, precision=2)}"
+        )
+
+    def capture_before_eval(self, max_steps: int | None = None) -> DemoStatus:
+        """Базовый прогон (обычно zeros/hold) до загрузки политики."""
+        if self.policy == "mlp":
+            self.set_policy("zeros")
+        st = self.run_eval(max_steps=max_steps)
+        self.before_return = float(st.episode_return)
+        self.before_status = str(st.episode_status)
+        self.before_steps = int(st.steps_done)
+        self.policy_compare = (
+            f"до: return={self.before_return:.4f} status={self.before_status} "
+            f"steps={self.before_steps}"
+        )
+        self.message = f"before captured: {self.policy_compare}"
+        return self.status()
+
+    def run_after_policy_eval(self, max_steps: int | None = None) -> DemoStatus:
+        """Прогон с текущей политикой (mlp) и сравнение с «до»."""
+        if self.mlp_policy is not None and self.policy != "mlp":
+            self.set_policy("mlp")
+        st = self.run_eval(max_steps=max_steps)
+        self.after_return = float(st.episode_return)
+        self.after_status = str(st.episode_status)
+        self.after_steps = int(st.steps_done)
+        delta = self.after_return - self.before_return
+        self.policy_compare = (
+            f"до: return={self.before_return:.4f} ({self.before_status}, "
+            f"{self.before_steps} шаг.) | "
+            f"после: return={self.after_return:.4f} ({self.after_status}, "
+            f"{self.after_steps} шаг.) | Δreturn={delta:+.4f}"
+        )
+        self.message = self.policy_compare
+        return self.status()
+
+    def run_experiment(
+        self,
+        *,
+        out_dir: Path | str = Path("experiment_out"),
+        seed: int | None = None,
+        steps: int | None = None,
+        checkpoint: Path | str | None = None,
+    ) -> DemoStatus:
+        """Воспроизводимый эксперимент → артефакты в ``out_dir``."""
+        from g1_demo.experiment import run_experiment
+
+        result = run_experiment(
+            out_dir=out_dir,
+            seed=self.seed if seed is None else int(seed),
+            steps=self.steps_target if steps is None else int(steps),
+            task="stand_balance" if self.task_name == "none" else self.task_name,
+            checkpoint=checkpoint
+            if checkpoint is not None
+            else (self.checkpoint_path if self.checkpoint_path else None),
+            scene=self.scene_path if self.model is not None else None,
+            ctrl=self,
+        )
+        self.message = (
+            f"эксперимент → {result.out_dir} "
+            f"status={result.status.episode_status} "
+            f"return={result.status.episode_return:.4f}"
+        )
+        return self.status()
+
     def status(self) -> DemoStatus:
         loaded = self.model is not None and self.data is not None
+        hz = 0.0
+        obs_dim = 0
+        act_dim = 0
+        if self.model is not None:
+            hz = 1.0 / float(self.model.opt.timestep)
+        if self.contract is not None:
+            obs_dim = int(self.contract.observation_dim)
+            act_dim = int(self.contract.action_dim)
         return DemoStatus(
             loaded=loaded,
             running=self.running,
@@ -476,6 +824,27 @@ class DemoController:
             scene_path=str(self.scene_path),
             checkpoint_path=str(self.checkpoint_path) if self.checkpoint_path else "",
             message=self.message,
+            sim_speed=float(self.sim_speed),
+            seed=int(self.seed),
+            control_hz=float(hz),
+            observation_dim=obs_dim,
+            action_dim=act_dim,
+            fallen=self.episode_status == "fallen",
+            camera_preset=str(self.camera_preset),
+            obs_preview=self.obs_preview_text() if loaded else "",
+            contract_summary=self.contract_summary_text() if loaded else "",
+            before_return=float(self.before_return),
+            before_status=str(self.before_status),
+            after_return=float(self.after_return),
+            after_status=str(self.after_status),
+            policy_compare=str(self.policy_compare),
+            experiment_dir=str(self.last_experiment_dir),
+            experiment_summary=str(self.last_experiment_summary),
+            joint_group=str(self.joint_group),
+            props_summary=self.props_layout.summary(),
+            selected_prop_id=str(self.selected_prop_id),
+            props_count=len(self.props_layout.props),
+            props_dirty=bool(self.props_dirty),
         )
 
     def run_eval(self, max_steps: int | None = None) -> DemoStatus:
