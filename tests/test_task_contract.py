@@ -20,7 +20,7 @@ def test_observation_and_action_shapes():
     task = TaskContract(model)
 
     assert task.action_dim == ACTION_DIM == 29
-    assert task.observation_dim == OBSERVATION_DIM == 29 + 29 + 4 + 3 + 3
+    assert task.observation_dim == OBSERVATION_DIM == 29 + 29 + 4 + 3 + 3 + 5
     assert task.actuator_names == EXPECTED_ACTUATOR_NAMES
     assert task.joint_names[0] == "left_hip_pitch_joint"
     assert task.joint_names[2] == "left_hip_yaw_joint"
@@ -34,7 +34,9 @@ def test_observation_and_action_shapes():
     assert obs.imu_quat.shape == (4,)
     assert obs.imu_gyro.shape == (3,)
     assert obs.imu_acc.shape == (3,)
+    assert obs.height_samples.shape == (5,)
     assert obs.as_vector().shape == (OBSERVATION_DIM,)
+    assert np.all(obs.height_samples >= 0.0) and np.all(obs.height_samples <= 1.0)
 
     # Кватернион IMU после forward/step нормализован (норма ≈ 1).
     assert abs(float(np.linalg.norm(obs.imu_quat)) - 1.0) < 1e-5
@@ -56,6 +58,7 @@ def test_action_rejects_wrong_size():
             imu_quat=np.zeros(3),
             imu_gyro=np.zeros(3),
             imu_acc=np.zeros(3),
+            height_samples=np.ones(5),
         )
 
 
