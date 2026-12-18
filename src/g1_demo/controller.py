@@ -18,7 +18,6 @@ import shutil
 import subprocess
 
 from g1_demo.camera import CAMERA_PRESETS, CameraPreset
-from g1_demo.goto_assist import GotoAssist
 from g1_demo.props import (
     Prop,
     PropLayout,
@@ -40,6 +39,7 @@ from g1_demo.sim_cameras import (
 )
 from g1_demo.video import render_frame, write_episode_video
 from g1_demo.stand_assist import StandAssist
+from g1_demo.unitree_locomotion import UnitreeLocomotion, onnxruntime_available
 from g1_sim.episode import reset_episode
 from g1_sim.sim import step
 from g1_task import AvoidObstacles, StandBalance, TaskContract
@@ -55,7 +55,11 @@ from g1_twin import (
     save_run,
 )
 
-PolicyName = Literal["zeros", "hold", "mlp", "manual", "stand", "goto"]
+# goto — алиас walk-к-цели (совместимость тестов/UI); walk/jump — штатные ONNX.
+PolicyName = Literal[
+    "zeros", "hold", "mlp", "manual", "stand", "goto", "walk", "jump"
+]
+_LOCO_POLICIES = frozenset({"stand", "goto", "walk", "jump"})
 RunMode = Literal["continuous", "steps"]
 TaskName = Literal["none", "stand_balance", "avoid_obstacles"]
 EpisodeUIStatus = Literal[
@@ -227,7 +231,9 @@ class DemoController:
         self.last_experiment_dir = ""
         self.last_experiment_summary = ""
         self.stand_assist: StandAssist | None = None
-        self.goto_assist: GotoAssist | None = None
+        self.loco: UnitreeLocomotion | None = None
+        # Устаревший атрибут для совместимости тестов; всегда None.
+        self.goto_assist = None
         self.drag_mode = False
         self.props_frozen = False
         self._log_lines: list[str] = []
@@ -288,16 +294,23 @@ class DemoController:
         )
         self.contract = TaskContract(self.model)
         self.stand_assist = StandAssist(self.model)
-        self.goto_assist = GotoAssist(self.model, goal_xy=self.goal_xy)
+        self.loco = None
+        if onnxruntime_available():
+            try:
+                self.loco = UnitreeLocomotion(self.model, goal_xy=self.goal_xy)
+            except Exception as exc:  # pragma: no cover - env/asset issues
+                self.loco = None
+                self._push_log(f"Unitree ONNX locomotion unavailable: {exc}")
+        self.goto_assist = None
         self._ensure_task()
         self.props_dirty = False
         self.viewer_reload_requested = True
         self.reset()
         if self.stand_assist is not None and self.data is not None:
             self.stand_assist.capture_pose(self.data)
-        if self.goto_assist is not None and self.data is not None:
-            self.goto_assist.capture_pose(self.data)
-            self.goto_assist.set_goal(*self.goal_xy)
+        if self.loco is not None and self.data is not None:
+            self.loco.reset(self.data)
+            self.loco.set_goal(*self.goal_xy)
         self.sync_goal_marker()
         self._preview_renderer = None
         cams = list_model_cameras(self.model)
@@ -352,41 +365,62 @@ class DemoController:
             self.stand_task.on_reset(self.data)
         if self.stand_assist is not None:
             self.stand_assist.capture_pose(self.data)
-            if self.policy not in ("stand", "goto"):
+            if self.policy not in _LOCO_POLICIES:
                 self.stand_assist.clear_xfrc(self.data)
-        if self.goto_assist is not None:
-            self.goto_assist.capture_pose(self.data)
-            self.goto_assist.set_goal(*self.goal_xy)
-            if self.policy != "goto":
-                self.goto_assist.clear_xfrc(self.data)
+        if self.loco is not None:
+            self.loco.reset(self.data)
+            self.loco.set_goal(*self.goal_xy)
+            if self.policy in ("goto", "walk"):
+                self.loco.set_mode("walk")
+            elif self.policy == "jump":
+                self.loco.set_mode("jump")
+            elif self.policy == "stand":
+                self.loco.set_mode("stand")
         self._sync_metrics_from_data()
         self.message = "restarted"
         self._push_log("restarted")
         return self.status()
 
     def set_policy(self, policy: PolicyName) -> DemoStatus:
-        if policy not in ("zeros", "hold", "mlp", "manual", "stand", "goto"):
+        if policy not in (
+            "zeros",
+            "hold",
+            "mlp",
+            "manual",
+            "stand",
+            "goto",
+            "walk",
+            "jump",
+        ):
             raise ValueError(f"unknown policy {policy!r}")
         if policy == "mlp" and self.mlp_policy is None:
             raise ValueError("mlp policy requires load_checkpoint() first")
+        if policy in ("goto", "walk", "jump") and self.loco is None:
+            raise ValueError(
+                "Unitree ONNX locomotion unavailable (install onnxruntime "
+                "and g1_demo/policies)"
+            )
         if self.data is not None:
             if self.stand_assist is not None and policy != "stand":
                 self.stand_assist.clear_xfrc(self.data)
-            if self.goto_assist is not None and policy != "goto":
-                self.goto_assist.clear_xfrc(self.data)
         self.policy = policy
         if self.data is not None:
             self._hold_ctrl = np.array(self.data.ctrl, dtype=float, copy=True)
             if policy == "manual":
                 self.joint_targets = np.array(self.data.ctrl, dtype=float, copy=True)
-            if policy == "stand" and self.stand_assist is not None:
-                self.stand_assist.capture_pose(self.data)
-            if policy == "goto":
-                if self.goto_assist is None and self.model is not None:
-                    self.goto_assist = GotoAssist(self.model, goal_xy=self.goal_xy)
-                if self.goto_assist is not None:
-                    self.goto_assist.capture_pose(self.data)
-                    self.goto_assist.set_goal(*self.goal_xy)
+            if policy == "stand":
+                if self.loco is not None:
+                    self.loco.reset(self.data)
+                    self.loco.set_mode("stand")
+                elif self.stand_assist is not None:
+                    self.stand_assist.capture_pose(self.data)
+            if policy in ("goto", "walk") and self.loco is not None:
+                self.loco.reset(self.data)
+                self.loco.set_goal(*self.goal_xy)
+                self.loco.set_mode("walk")
+            if policy == "jump" and self.loco is not None:
+                self.loco.reset(self.data)
+                self.loco.set_mode("jump")
         self.message = f"policy={policy}"
         self._push_log(self.message)
         return self.status()
@@ -579,15 +613,22 @@ class DemoController:
                     except Exception as exc:  # noqa: BLE001 — UI toast
                         self._push_log(f"чекпоинт не загружен: {exc}")
             if not loaded:
-                if self.stand_assist is None and self.model is not None:
-                    self.stand_assist = StandAssist(self.model)
-                if self.stand_assist is not None and self.data is not None:
-                    self.stand_assist.capture_pose(self.data)
                 self.policy = "stand"
-                self.message = (
-                    "задача=стойка; политика=stand (PD+assist). "
-                    "Без MLP zeros/hold роняют робота — загрузите чекпоинт при наличии."
-                )
+                if self.loco is not None and self.data is not None:
+                    self.loco.reset(self.data)
+                    self.loco.set_mode("stand")
+                    self.message = (
+                        "задача=стойка; политика=stand (Unitree velocity ONNX, cmd=0)."
+                    )
+                else:
+                    if self.stand_assist is None and self.model is not None:
+                        self.stand_assist = StandAssist(self.model)
+                    if self.stand_assist is not None and self.data is not None:
+                        self.stand_assist.capture_pose(self.data)
+                    self.message = (
+                        "задача=стойка; политика=stand (PD+assist). "
+                        "ONNX locomotion недоступна — pip install onnxruntime."
+                    )
             else:
                 self.message = (
                     f"задача=стойка; политика=mlp ({Path(self.checkpoint_path).name})"
@@ -597,29 +638,33 @@ class DemoController:
             return self.status()
 
         if task == "avoid_obstacles":
-            # stand/zeros не ведут к цели — включаем демо-локомоцию goto.
-            if self.policy in ("zeros", "hold", "stand", "manual"):
-                if self.goto_assist is None and self.model is not None:
-                    self.goto_assist = GotoAssist(self.model, goal_xy=self.goal_xy)
-                if self.goto_assist is not None and self.data is not None:
-                    self.goto_assist.capture_pose(self.data)
-                    self.goto_assist.set_goal(*self.goal_xy)
+            # Обход → штатная Unitree walk-политика к цели (не sinusoid GotoAssist).
+            if self.policy in ("zeros", "hold", "stand", "manual", "jump"):
+                if self.loco is None:
+                    self.message = (
+                        "задача=обход недоступна: нет Unitree ONNX locomotion "
+                        "(onnxruntime + g1_demo/policies/velocity)."
+                    )
+                    self._push_log(self.message)
+                    return self.status()
+                if self.data is not None:
+                    self.loco.reset(self.data)
+                    self.loco.set_goal(*self.goal_xy)
+                    self.loco.set_mode("walk")
                 if self.stand_assist is not None and self.data is not None:
                     self.stand_assist.clear_xfrc(self.data)
                 self.policy = "goto"
             self._sync_metrics_from_data()
             self.message = (
-                f"задача=обход; политика={self.policy}; "
+                f"задача=обход; политика={self.policy} (Unitree walk ONNX); "
                 f"цель=({self.goal_xy[0]:.2f},{self.goal_xy[1]:.2f}); "
                 f"props={len(self.props_layout.props)}. "
-                "Старт — робот идёт к цели (goto-assist)."
+                "Старт — робот идёт к цели штатной walk-политикой."
             )
             self._push_log(self.message)
             return self.status()
 
-        if self.policy == "goto" and task == "none":
-            if self.goto_assist is not None and self.data is not None:
-                self.goto_assist.clear_xfrc(self.data)
+        if self.policy in ("goto", "walk", "jump") and task == "none":
             self.policy = "zeros"
         self._sync_metrics_from_data()
         self.message = f"task={task}"
@@ -644,8 +689,8 @@ class DemoController:
             self.stand_task.set_goal(*self.goal_xy)
             if self.data is not None:
                 self.stand_task.on_reset(self.data)
-        if self.goto_assist is not None:
-            self.goto_assist.set_goal(*self.goal_xy)
+        if self.loco is not None:
+            self.loco.set_goal(*self.goal_xy)
         self.sync_goal_marker()
         self._sync_metrics_from_data()
         self.message = f"цель=({self.goal_xy[0]:.2f}, {self.goal_xy[1]:.2f})"
@@ -916,19 +961,21 @@ class DemoController:
             return np.asarray(self._hold_ctrl, dtype=float)
         if self.policy == "manual":
             return np.asarray(self.joint_targets, dtype=float)
-        if self.policy == "stand":
-            if self.stand_assist is None or self.data is None:
-                return np.zeros(self.model.nu, dtype=float)
-            return self.stand_assist.apply(self.data)
-        if self.policy == "goto":
-            if self.goto_assist is None or self.data is None:
-                return np.zeros(self.model.nu, dtype=float)
-            return self.goto_assist.apply(self.data)
+        if self.policy in _LOCO_POLICIES:
+            if self.loco is not None and self.data is not None:
+                if self.policy == "stand":
+                    self.loco.set_mode("stand")
+                elif self.policy == "jump":
+                    self.loco.set_mode("jump")
+                else:
+                    self.loco.set_mode("walk")
+                return self.loco.apply(self.data)
+            if self.policy == "stand" and self.stand_assist is not None and self.data is not None:
+                return self.stand_assist.apply(self.data)
+            return np.zeros(self.model.nu, dtype=float)
         if self.data is not None:
             if self.stand_assist is not None:
                 self.stand_assist.clear_xfrc(self.data)
-            if self.goto_assist is not None:
-                self.goto_assist.clear_xfrc(self.data)
         return np.zeros(self.model.nu, dtype=float)
 
     def tick(self) -> bool:

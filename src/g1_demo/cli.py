@@ -67,7 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--task",
         choices=("none", "stand_balance", "avoid_obstacles"),
         default="none",
-        help="MVP-задача: none / stand_balance / avoid_obstacles (goto к цели)",
+        help="MVP-задача: none / stand_balance / avoid_obstacles (Unitree walk к цели)",
     )
     parser.add_argument(
         "--run-mode",

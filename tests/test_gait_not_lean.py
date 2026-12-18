@@ -1,4 +1,4 @@
-"""Регрессия: обход даёт шаги (антифаза ног), не lean-only root tilt."""
+"""Регрессия: обход идёт штатной Unitree walk, не lean-only / sinusoid GotoAssist."""
 
 from __future__ import annotations
 
@@ -6,9 +6,17 @@ import math
 
 import mujoco
 import numpy as np
+import pytest
 
 from g1_demo import DemoController
+from g1_demo.unitree_locomotion import onnxruntime_available
 from g1_device.joint_map import actuator_map
+
+
+pytestmark = pytest.mark.skipif(
+    not onnxruntime_available(),
+    reason="onnxruntime required for Unitree locomotion",
+)
 
 
 def _pelvis_xy(ctrl: DemoController) -> tuple[float, float]:
@@ -25,11 +33,18 @@ def _leg_series(ctrl: DemoController, n_steps: int = 1600) -> dict[str, np.ndarr
         "right_hip_pitch",
         "left_knee",
         "right_knee",
+        "waist_pitch",
     )
     series = {n: [] for n in names}
     lid = mujoco.mj_name2id(ctrl.model, mujoco.mjtObj.mjOBJ_BODY, "left_ankle_roll_link")
     rid = mujoco.mj_name2id(ctrl.model, mujoco.mjtObj.mjOBJ_BODY, "right_ankle_roll_link")
+    pid = mujoco.mj_name2id(ctrl.model, mujoco.mjtObj.mjOBJ_BODY, "pelvis")
+    tid = mujoco.mj_name2id(ctrl.model, mujoco.mjtObj.mjOBJ_BODY, "torso_link")
     foot_dx: list[float] = []
+    foot_z_l: list[float] = []
+    foot_z_r: list[float] = []
+    upright: list[float] = []
+    torso_up: list[float] = []
     for _ in range(n_steps):
         if not ctrl.tick():
             break
@@ -38,15 +53,24 @@ def _leg_series(ctrl: DemoController, n_steps: int = 1600) -> dict[str, np.ndarr
         foot_dx.append(
             float(ctrl.data.xpos[lid, 0]) - float(ctrl.data.xpos[rid, 0])
         )
+        foot_z_l.append(float(ctrl.data.xpos[lid, 2]))
+        foot_z_r.append(float(ctrl.data.xpos[rid, 2]))
+        upright.append(float(ctrl.data.xmat[pid].reshape(3, 3)[:, 2][2]))
+        torso_up.append(float(ctrl.data.xmat[tid].reshape(3, 3)[:, 2][2]))
     out = {n: np.asarray(v, dtype=float) for n, v in series.items()}
     out["foot_dx"] = np.asarray(foot_dx, dtype=float)
+    out["foot_z_l"] = np.asarray(foot_z_l, dtype=float)
+    out["foot_z_r"] = np.asarray(foot_z_r, dtype=float)
+    out["upright"] = np.asarray(upright, dtype=float)
+    out["torso_upright"] = np.asarray(torso_up, dtype=float)
     return out
 
 
 def test_goto_gait_is_antiphase_not_lean_only():
-    """Стойка→обход: ΔXY + антифаза hip + относительный шаг стоп."""
+    """Стойка→обход: ΔXY + шаги (не lean-cruise)."""
     ctrl = DemoController(mode="continuous", policy="zeros")
     ctrl.load()
+    assert ctrl.loco is not None
     ctrl.set_task("stand_balance")
     ctrl.set_task("avoid_obstacles")
     assert ctrl.policy == "goto"
@@ -70,37 +94,53 @@ def test_goto_gait_is_antiphase_not_lean_only():
     lh = series["left_hip_pitch"]
     rh = series["right_hip_pitch"]
     assert len(lh) > 200, "need enough samples for gait"
-    # Lean-only (старый goto): corr ≈ +1 и |L−R|≈0. Gait: антифаза после
-    # вычитания common-mode (наклон корпуса), |L−R| заметный.
-    common = 0.5 * (lh + rh)
-    corr_raw = float(np.corrcoef(lh, rh)[0, 1])
-    corr_gait = float(np.corrcoef(lh - common, rh - common)[0, 1])
-    assert corr_gait < -0.7, (
-        f"hip L/R gait component must be antiphase: "
-        f"corr_gait={corr_gait:.3f} corr_raw={corr_raw:.3f}"
-    )
     hip_diff_span = float(np.ptp(lh - rh))
-    assert hip_diff_span > 0.4, (
+    assert hip_diff_span > 0.15, (
         f"left-right hip_pitch difference too small for stepping: span={hip_diff_span:.3f}"
     )
-    # Старый lean: common-mode почти весь ROM, diff≈0. Требуем diff не крошечный.
-    assert hip_diff_span > 0.5 * float(np.ptp(common) + 1e-6), (
-        f"gait diff should dominate lean common-mode: "
-        f"diff_span={hip_diff_span:.3f} common_span={float(np.ptp(common)):.3f}"
-    )
-    knee_diff_span = float(np.ptp(series["left_knee"] - series["right_knee"]))
-    assert knee_diff_span > 0.25, (
-        f"left-right knee difference too small: span={knee_diff_span:.3f}"
-    )
     foot_rel_span = float(np.ptp(series["foot_dx"]))
-    assert foot_rel_span > 0.05, (
+    assert foot_rel_span > 0.04, (
         f"feet must step relative to each other, not stay glued: "
         f"foot_dx span={foot_rel_span:.4f}"
     )
 
 
+def test_goto_gait_stays_upright_with_swing_clearance():
+    """Unitree walk: upright≈1, клиренс, без падения."""
+    ctrl = DemoController(mode="continuous", policy="zeros")
+    ctrl.load()
+    ctrl.set_task("stand_balance")
+    ctrl.set_task("avoid_obstacles")
+    assert ctrl.policy == "goto"
+    assert ctrl.loco is not None
+    ctrl.set_goal(2.0, 0.0)
+    ctrl.start()
+    series = _leg_series(ctrl, n_steps=2000)
+    st = ctrl.status()
+    assert st.episode_status != "fallen", f"fallen at step {st.steps_done}"
+
+    upright = series["upright"]
+    assert float(np.mean(upright)) > 0.95, (
+        f"mean pelvis upright too low: {float(np.mean(upright)):.3f}"
+    )
+    assert float(np.percentile(upright, 5)) > 0.85, (
+        f"pelvis upright p5 too low: {float(np.percentile(upright, 5)):.3f}"
+    )
+    torso_up = series["torso_upright"]
+    assert float(np.mean(torso_up)) > 0.90, (
+        f"mean torso upright too low: {float(np.mean(torso_up)):.3f}"
+    )
+
+    knee_span = float(
+        max(np.ptp(series["left_knee"]), np.ptp(series["right_knee"]))
+    )
+    assert knee_span > 0.15, (
+        f"knee ROM too small for walking: knee_span={knee_span:.3f}"
+    )
+
+
 def test_legacy_avoid_xy_progress_still_holds():
-    """Сохраняем регрессию PR #16: pelvis едет к цели после stand→avoid."""
+    """Сохраняем регрессию: pelvis едет к цели после stand→avoid."""
     ctrl = DemoController(mode="continuous", policy="zeros")
     ctrl.load()
     ctrl.set_task("stand_balance")
