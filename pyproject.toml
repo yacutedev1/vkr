@@ -14,7 +14,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest"]
-demo = ["dearpygui>=1.10"]
+demo = ["dearpygui>=1.10", "onnxruntime>=1.16"]
+locomotion = ["onnxruntime>=1.16"]
 
 [project.scripts]
 g1-sim = "g1_sim.cli:main"
@@ -32,6 +33,12 @@ g1_assets = [
     "*.md",
     "LICENSE",
     "meshes/*.STL",
+]
+g1_demo = [
+    "policies/**/*.onnx",
+    "policies/**/*.yaml",
+    "policies/**/*.npz",
+    "policies/**/*.md",
 ]
 g1_deploy = [
     "README.md",

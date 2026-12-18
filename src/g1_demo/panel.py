@@ -431,6 +431,22 @@ def _add_task_section(dpg: Any, put: Any) -> None:
             dpg.set_item_indent(pol_hdr, 10)
             with dpg.group(horizontal=True):
                 dpg.add_button(
+                    label="стойка",
+                    callback=lambda: put("set_policy", policy="stand"),
+                    width=64,
+                )
+                dpg.add_button(
+                    label="ходьба",
+                    callback=lambda: put("set_policy", policy="walk"),
+                    width=64,
+                )
+                dpg.add_button(
+                    label="прыжок",
+                    callback=lambda: put("set_policy", policy="jump"),
+                    width=64,
+                )
+            with dpg.group(horizontal=True):
+                dpg.add_button(
                     label="нули",
                     callback=lambda: put("set_policy", policy="zeros"),
                     width=52,
@@ -440,17 +456,6 @@ def _add_task_section(dpg: Any, put: Any) -> None:
                     callback=lambda: put("set_policy", policy="hold"),
                     width=52,
                 )
-                dpg.add_button(
-                    label="stand",
-                    callback=lambda: put("set_policy", policy="stand"),
-                    width=56,
-                )
-                dpg.add_button(
-                    label="goto",
-                    callback=lambda: put("set_policy", policy="goto"),
-                    width=52,
-                )
-            with dpg.group(horizontal=True):
                 dpg.add_button(
                     label="mlp",
                     callback=lambda: put("set_policy", policy="mlp"),

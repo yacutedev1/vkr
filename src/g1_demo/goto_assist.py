@@ -1,13 +1,8 @@
-"""Демо-локомоция к цели для задачи обхода (без обученной walk-политики).
+"""DEPRECATED: самодельный sinusoid gait.
 
-``stand`` удерживает точку — после «стойка»→«обход» робот почти не идёт.
-Ранний ``GotoAssist`` форсил ``qvel`` при PD-стойке → lean-only, стопы glued.
-PR #19: антифазная синусоида + hard cruise; hip+ в G1 уводит стопу **назад**
-(arabesque) + COM впереди стоп (lean/slip).
-
-Сейчас: biped stance/swing, **hip− = swing вперёд** (знак G1 axis +Y),
-клиренс коленом, ankle push-off, сильный upright, soft cruise с лимитом lead.
-MVP для защиты, не RL-gait.
+Обход и демо-локомоция переведены на штатные Unitree ONNX политики
+(``g1_demo.unitree_locomotion.UnitreeLocomotion``). Этот модуль не
+подключается контроллером; оставлен только как история PR #19/#21.
 """
 
 from __future__ import annotations
