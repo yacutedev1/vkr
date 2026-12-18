@@ -74,6 +74,42 @@ JOINT_GROUPS: dict[str, tuple[int, int]] = {
     "right_arm": (22, 29),
 }
 
+# Короткие RU-подписи слотов 0..28 для слайдеров панели.
+JOINT_SLOT_LABELS_RU: tuple[str, ...] = (
+    "L бед.P",
+    "L бед.R",
+    "L бед.Y",
+    "L колено",
+    "L стоп.P",
+    "L стоп.R",
+    "R бед.P",
+    "R бед.R",
+    "R бед.Y",
+    "R колено",
+    "R стоп.P",
+    "R стоп.R",
+    "талия Y",
+    "талия R",
+    "талия P",
+    "L плеч.P",
+    "L плеч.R",
+    "L плеч.Y",
+    "L локоть",
+    "L зап.R",
+    "L зап.P",
+    "L зап.Y",
+    "R плеч.P",
+    "R плеч.R",
+    "R плеч.Y",
+    "R локоть",
+    "R зап.R",
+    "R зап.P",
+    "R зап.Y",
+)
+
+# Слотов слайдеров на группу (max = left/right arm = 7).
+JOINT_SLIDER_SLOTS = 7
+
 
 def _copy_to_clipboard(text: str) -> bool:
     """Best-effort clipboard: xclip/xsel/pbcopy или tkinter."""
@@ -162,6 +198,17 @@ class DemoStatus:
     preview_paused: bool = False
     sensors_text: str = ""
     camera_list: str = ""
+    # Поля для синхронизации формы панели (объект / суставы).
+    prop_x: float = 0.0
+    prop_y: float = 0.0
+    prop_z: float = 0.0
+    prop_sx: float = 0.25
+    prop_sy: float = 0.25
+    prop_sz: float = 0.25
+    prop_yaw: float = 0.0
+    joint_slot_values: tuple[float, ...] = ()
+    joint_slot_labels: tuple[str, ...] = ()
+    joint_slot_count: int = 0
 
 
 class DemoController:
@@ -411,7 +458,12 @@ class DemoController:
         ):
             raise ValueError(f"unknown policy {policy!r}")
         if policy == "mlp" and self.mlp_policy is None:
-            raise ValueError("mlp policy requires load_checkpoint() first")
+            self.message = (
+                "политика=mlp недоступна — сначала «Загрузить» чекпоинт "
+                "(поле ckpt). Политика не переключена."
+            )
+            self._push_log(self.message)
+            return self.status()
         if policy in ("goto", "walk", "jump") and self.loco is None:
             detail = self.loco_error or (
                 "нет onnxruntime или файлов g1_demo/policies "
@@ -452,15 +504,46 @@ class DemoController:
             if policy == "jump" and self.loco is not None:
                 self.loco.reset(self.data)
                 self.loco.set_mode("jump")
+        # Локомоция / стойка: сразу Старт, иначе кнопка «не работает» (idle).
+        auto_start = policy in ("stand", "goto", "walk", "jump", "mlp")
+        if auto_start and not self.running:
+            if self.episode_status in ("fallen", "success", "max_steps", "replay_done"):
+                self.restart()
+                if policy in ("goto", "walk") and self.loco is not None and self.data is not None:
+                    self.loco.reset(self.data)
+                    self.loco.set_goal(*self.goal_xy)
+                    self.loco.set_mode("walk")
+                elif policy == "jump" and self.loco is not None and self.data is not None:
+                    self.loco.reset(self.data)
+                    self.loco.set_mode("jump")
+                elif policy == "stand" and self.data is not None:
+                    if self.loco is not None:
+                        self.loco.reset(self.data)
+                        self.loco.set_mode("stand")
+                    elif self.stand_assist is not None:
+                        self.stand_assist.capture_pose(self.data)
+                self.policy = policy
+            self.start()
         if policy == "stand":
             kind = "Unitree velocity ONNX" if self.loco is not None else "PD+assist"
-            self.message = f"политика=stand ({kind})"
+            self.message = (
+                f"политика=stand ({kind}); "
+                f"status={self.episode_status}; running={self.running}"
+            )
         elif policy in ("goto", "walk"):
-            self.message = f"политика={policy} (Unitree walk ONNX)"
+            self.message = (
+                f"политика={policy} (Unitree walk ONNX); "
+                f"status={self.episode_status}; running={self.running}"
+            )
         elif policy == "jump":
             self.message = (
                 "политика=jump (разминка / JumpingJacks ONNX — "
-                "не вертикальный прыжок; отдельного leap для G1 29dof нет)"
+                "не вертикальный прыжок; отдельного leap для G1 29dof нет); "
+                f"status={self.episode_status}; running={self.running}"
+            )
+        elif policy == "mlp":
+            self.message = (
+                f"политика=mlp; status={self.episode_status}; running={self.running}"
             )
         else:
             self.message = f"policy={policy}"
@@ -589,8 +672,20 @@ class DemoController:
         if group not in JOINT_GROUPS:
             raise ValueError(f"unknown joint group {group!r}")
         self.joint_group = group
-        self.message = f"joint_group={group}"
+        start, end = JOINT_GROUPS[group]
+        self.message = f"группа суставов={group} ({end - start} DOF)"
         return self.status()
+
+    def joint_group_slots(self) -> tuple[tuple[str, ...], tuple[float, ...], int]:
+        """Подписи и значения слайдеров текущей группы (pad до JOINT_SLIDER_SLOTS)."""
+        start, end = JOINT_GROUPS[self.joint_group]
+        count = end - start
+        labels = list(JOINT_SLOT_LABELS_RU[start:end])
+        values = [float(self.joint_targets[i]) for i in range(start, end)]
+        while len(labels) < JOINT_SLIDER_SLOTS:
+            labels.append("—")
+            values.append(0.0)
+        return tuple(labels[:JOINT_SLIDER_SLOTS]), tuple(values[:JOINT_SLIDER_SLOTS]), count
 
     def _read_joint_qpos(self) -> np.ndarray:
         """Текущие углы 29 актуаторов (не free-joint корня)."""
@@ -669,11 +764,29 @@ class DemoController:
     def load_checkpoint(self, path: Path | str) -> DemoStatus:
         """Загрузить numpy MLP из ``g1_train`` чекпоинта и включить policy=mlp."""
         src = Path(path)
-        policy, _meta = MlpPolicy.load(src)
+        if not src.is_file():
+            self.message = f"чекпоинт не найден: {src}"
+            self._push_log(self.message)
+            return self.status()
+        try:
+            policy, _meta = MlpPolicy.load(src)
+        except Exception as exc:  # noqa: BLE001 — UI toast
+            self.message = f"чекпоинт не загружен ({src.name}): {exc}"
+            self._push_log(self.message)
+            return self.status()
         self.mlp_policy = policy
         self.checkpoint_path = src
         self.policy = "mlp"
-        self.message = f"checkpoint={src.name} policy=mlp"
+        if not self.running:
+            if self.episode_status in ("fallen", "success", "max_steps", "replay_done"):
+                self.restart()
+                self.policy = "mlp"
+            self.start()
+        self.message = (
+            f"checkpoint={src.name} policy=mlp; "
+            f"status={self.episode_status}; running={self.running}"
+        )
+        self._push_log(self.message)
         return self.status()
 
     def set_task(self, task: TaskName) -> DemoStatus:
@@ -717,6 +830,11 @@ class DemoController:
                 self.message = (
                     f"задача=стойка; политика=mlp ({Path(self.checkpoint_path).name})"
                 )
+            if not self.running:
+                self.start()
+            self.message = (
+                f"{self.message}; status={self.episode_status}; running={self.running}"
+            )
             self._sync_metrics_from_data()
             self._push_log(self.message)
             return self.status()
@@ -1286,7 +1404,16 @@ class DemoController:
             self.message = "scene not loaded"
             return self.status()
         src = Path(path) if path is not None else self.log_path
-        run = load_run(src)
+        if not src.is_file():
+            self.message = f"RunLog не найден: {src}"
+            self._push_log(self.message)
+            return self.status()
+        try:
+            run = load_run(src)
+        except Exception as exc:  # noqa: BLE001 — UI toast
+            self.message = f"replay не загружен ({src.name}): {exc}"
+            self._push_log(self.message)
+            return self.status()
         self.log_path = src
         if apply_now:
             replayed, metrics, report = compare_run_to_model(
@@ -1349,7 +1476,16 @@ class DemoController:
             self.message = "scene not loaded"
             return self.status()
         src = Path(path) if path is not None else self.log_path
-        run = load_run(src)
+        if not src.is_file():
+            self.message = f"RunLog не найден: {src}"
+            self._push_log(self.message)
+            return self.status()
+        try:
+            run = load_run(src)
+        except Exception as exc:  # noqa: BLE001 — UI toast
+            self.message = f"compare не загружен ({src.name}): {exc}"
+            self._push_log(self.message)
+            return self.status()
         self.log_path = src
         replayed, metrics, report = compare_run_to_model(
             self.model,
@@ -1613,6 +1749,22 @@ class DemoController:
         if self.contract is not None:
             obs_dim = int(self.contract.observation_dim)
             act_dim = int(self.contract.action_dim)
+        prop = self.props_layout.get(self.selected_prop_id)
+        prop_x = prop_y = prop_z = prop_yaw = 0.0
+        prop_sx = prop_sy = prop_sz = 0.25
+        if prop is not None:
+            prop_x, prop_y, prop_z = (
+                float(prop.pos[0]),
+                float(prop.pos[1]),
+                float(prop.pos[2]),
+            )
+            prop_sx, prop_sy, prop_sz = (
+                float(prop.size[0]),
+                float(prop.size[1]),
+                float(prop.size[2]),
+            )
+            prop_yaw = float(prop.yaw_deg)
+        j_labels, j_values, j_count = self.joint_group_slots()
         return DemoStatus(
             loaded=loaded,
             running=self.running,
@@ -1680,6 +1832,16 @@ class DemoController:
                 if loaded
                 else ""
             ),
+            prop_x=prop_x,
+            prop_y=prop_y,
+            prop_z=prop_z,
+            prop_sx=prop_sx,
+            prop_sy=prop_sy,
+            prop_sz=prop_sz,
+            prop_yaw=prop_yaw,
+            joint_slot_values=j_values,
+            joint_slot_labels=j_labels,
+            joint_slot_count=j_count,
         )
 
     def run_eval(self, max_steps: int | None = None) -> DemoStatus:
