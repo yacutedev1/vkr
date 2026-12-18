@@ -357,7 +357,9 @@ class DemoController:
             return self.status()
         reset_episode(self.model, self.data)
         self._hold_ctrl = np.array(self.data.ctrl, dtype=float, copy=True)
-        self.joint_targets = np.array(self.data.ctrl, dtype=float, copy=True)
+        self.joint_targets = self._read_joint_qpos()
+        if self.stand_assist is not None:
+            self.stand_assist.q_des = np.array(self.joint_targets, dtype=float, copy=True)
         self._initial_qpos = np.array(self.data.qpos, dtype=float, copy=True)
         self._initial_qvel = np.array(self.data.qvel, dtype=float, copy=True)
         self._commands.clear()
@@ -429,7 +431,14 @@ class DemoController:
         if self.data is not None:
             self._hold_ctrl = np.array(self.data.ctrl, dtype=float, copy=True)
             if policy == "manual":
-                self.joint_targets = np.array(self.data.ctrl, dtype=float, copy=True)
+                # Цели — углы qpos, не torque в ctrl (актуаторы motor).
+                self.joint_targets = self._read_joint_qpos()
+                if self.stand_assist is None and self.model is not None:
+                    self.stand_assist = StandAssist(self.model)
+                if self.stand_assist is not None:
+                    self.stand_assist.q_des = np.array(
+                        self.joint_targets, dtype=float, copy=True
+                    )
             if policy == "stand":
                 if self.loco is not None:
                     self.loco.reset(self.data)
@@ -583,6 +592,19 @@ class DemoController:
         self.message = f"joint_group={group}"
         return self.status()
 
+    def _read_joint_qpos(self) -> np.ndarray:
+        """Текущие углы 29 актуаторов (не free-joint корня)."""
+        if self.data is None or self.contract is None:
+            return np.zeros(ACTION_DIM, dtype=float)
+        return np.array(
+            [float(self.data.qpos[s.qpos_adr]) for s in self.contract.slots],
+            dtype=float,
+        )
+
+    def _sync_manual_q_des(self) -> None:
+        if self.stand_assist is not None:
+            self.stand_assist.q_des = np.array(self.joint_targets, dtype=float, copy=True)
+
     def set_joint_target(self, index: int, value: float) -> DemoStatus:
         if self.model is None:
             self.message = "scene not loaded"
@@ -591,6 +613,8 @@ class DemoController:
         if idx < 0 or idx >= self.model.nu:
             raise ValueError(f"joint index {idx} out of range")
         self.joint_targets[idx] = float(value)
+        if self.policy == "manual":
+            self._sync_manual_q_des()
         self.message = f"joint[{idx}]={value:.3f}"
         return self.status()
 
@@ -599,20 +623,47 @@ class DemoController:
         if arr.shape != (ACTION_DIM,):
             raise ValueError(f"joint targets shape {arr.shape} != ({ACTION_DIM},)")
         self.joint_targets = arr.copy()
+        if self.policy == "manual":
+            self._sync_manual_q_des()
         self.message = "joint targets updated"
         return self.status()
 
     def apply_manual_targets(self) -> DemoStatus:
-        """Записать текущие joint targets в ``data.ctrl`` (пауза / manual)."""
+        """Переключить на manual joint PD и применить цели в цикле симуляции.
+
+        Слайдеры пишут желаемые ``qpos``; актуаторы G1 — torque, поэтому
+        цели идут через StandAssist PD, а не напрямую в ``data.ctrl``.
+        Walk/goto больше не перетирают цели, пока пользователь не сменит политику.
+        Idle/paused → auto Start, чтобы робот visibly двигался.
+        """
         if self.model is None or self.data is None:
             self.message = "scene not loaded"
             return self.status()
-        self.data.ctrl[:] = self.joint_targets
-        mujoco.mj_forward(self.model, self.data)
+        targets = np.array(self.joint_targets, dtype=float, copy=True)
+        if self.episode_status in ("fallen", "success", "max_steps", "replay_done"):
+            self.restart()
+            self.joint_targets = targets
+        if self.stand_assist is None:
+            self.stand_assist = StandAssist(self.model)
+        self.stand_assist.q_des = targets.copy()
+        self.joint_targets = targets
         self.policy = "manual"
-        self._hold_ctrl = np.array(self.joint_targets, dtype=float, copy=True)
+        # Сразу выставить qpos к целям (видимый pose), затем PD удерживает в цикле.
+        assert self.contract is not None
+        for s in self.contract.slots:
+            self.data.qpos[s.qpos_adr] = float(targets[s.index])
+            self.data.qvel[s.qvel_adr] = 0.0
+        mujoco.mj_forward(self.model, self.data)
+        self.data.ctrl[:] = self.stand_assist.apply(self.data)
+        self._hold_ctrl = np.array(self.data.ctrl, dtype=float, copy=True)
+        if not self.running:
+            self.start()
         self._sync_metrics_from_data()
-        self.message = "manual targets applied"
+        self.message = (
+            f"manual PD цели применены (qpos+PD); политика=manual; "
+            f"status={self.episode_status}; running={self.running}"
+        )
+        self._push_log(self.message)
         return self.status()
 
     def load_checkpoint(self, path: Path | str) -> DemoStatus:
@@ -687,19 +738,61 @@ class DemoController:
                 self._push_log(self.message)
                 self._sync_metrics_from_data()
                 return self.status()
-            if self.data is not None:
+            added_default = False
+            if not self.props_layout.props:
+                # Дефолт layout: коробка на пути к цели + зелёный waypoint.
+                pid = self.props_layout.next_id("box")
+                self.props_layout.add(
+                    Prop(
+                        id=pid,
+                        type="box",
+                        pos=(1.0, 0.75, 0.25),
+                        size=(0.2, 0.2, 0.25),
+                    )
+                )
+                self.selected_prop_id = pid
+                self.apply_props()
+                added_default = True
+                if self.loco is None:
+                    self.task_name = "none"
+                    self._ensure_task()
+                    detail = self.loco_error or "Unitree ONNX недоступна после reload"
+                    self.message = f"задача=обход недоступна — {detail}"
+                    self._push_log(self.message)
+                    return self.status()
+                # apply_props → load сбрасывает task; вернуть обход.
+                self.task_name = "avoid_obstacles"
+                self._ensure_task()
+            if self.data is not None and self.loco is not None:
                 self.loco.reset(self.data)
                 self.loco.set_goal(*self.goal_xy)
                 self.loco.set_mode("walk")
             if self.stand_assist is not None and self.data is not None:
                 self.stand_assist.clear_xfrc(self.data)
             self.policy = "goto"
+            self.sync_goal_marker()
+            if self.episode_status in ("fallen", "success", "max_steps", "replay_done"):
+                self.restart()
+                if self.data is not None and self.loco is not None:
+                    self.loco.reset(self.data)
+                    self.loco.set_goal(*self.goal_xy)
+                    self.loco.set_mode("walk")
+                self.policy = "goto"
+                self.sync_goal_marker()
+            # Кнопка «обход» должна сразу запускать sim (не оставаться idle).
+            if not self.running:
+                self.start()
             self._sync_metrics_from_data()
+            props_note = (
+                f"props=дефолт box×1"
+                if added_default
+                else f"props={len(self.props_layout.props)}"
+            )
             self.message = (
                 f"задача=обход; политика=goto (Unitree walk + объезд props); "
                 f"цель=({self.goal_xy[0]:.2f},{self.goal_xy[1]:.2f}); "
-                f"props={len(self.props_layout.props)}. "
-                "Старт — робот идёт к цели штатной walk-политикой."
+                f"{props_note}; status={self.episode_status}; "
+                f"running={self.running}."
             )
             self._push_log(self.message)
             return self.status()
@@ -1035,6 +1128,10 @@ class DemoController:
             assert self._hold_ctrl is not None
             return np.asarray(self._hold_ctrl, dtype=float)
         if self.policy == "manual":
+            # joint_targets = желаемые углы → torque PD (не open-loop ctrl=angle).
+            if self.stand_assist is not None and self.data is not None:
+                self.stand_assist.q_des = np.asarray(self.joint_targets, dtype=float)
+                return self.stand_assist.apply(self.data)
             return np.asarray(self.joint_targets, dtype=float)
         if self.policy in _LOCO_POLICIES:
             if self.loco is not None and self.data is not None:

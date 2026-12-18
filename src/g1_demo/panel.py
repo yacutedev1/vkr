@@ -411,8 +411,9 @@ def _add_task_section(dpg: Any, put: Any) -> None:
             _tip(
                 dpg,
                 b_avoid,
-                "Unitree walk ONNX (политика=goto) к цели с объездом props "
-                "(локальный waypoint planner). Без onnxruntime — явная ошибка, не zeros.",
+                "Задача=обход + политика=goto (Unitree walk ONNX) и авто-Старт. "
+                "Пустой layout → дефолт box + зелёная цель. "
+                "Без onnxruntime — явная ошибка, не zeros.",
             )
 
         _gap(dpg)
@@ -553,7 +554,12 @@ def _add_task_section(dpg: Any, put: Any) -> None:
                 callback=lambda: put("apply_manual"),
                 width=140,
             )
-            _tip(dpg, b_apply, "Применить цели суставов (пауза / ручная политика)")
+            _tip(
+                dpg,
+                b_apply,
+                "Цели слайдеров → qpos PD (политика=manual) и авто-Старт. "
+                "Walk/goto не перетирают цели, пока не смените политику.",
+            )
 
         with dpg.collapsing_header(label="Эксперимент", default_open=False) as exp_hdr:
             dpg.set_item_indent(exp_hdr, 10)
