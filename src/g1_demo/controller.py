@@ -232,6 +232,7 @@ class DemoController:
         self.last_experiment_summary = ""
         self.stand_assist: StandAssist | None = None
         self.loco: UnitreeLocomotion | None = None
+        self.loco_error: str = ""
         # Устаревший атрибут для совместимости тестов; всегда None.
         self.goto_assist = None
         self.drag_mode = False
@@ -295,12 +296,23 @@ class DemoController:
         self.contract = TaskContract(self.model)
         self.stand_assist = StandAssist(self.model)
         self.loco = None
-        if onnxruntime_available():
+        self.loco_error = ""
+        if not onnxruntime_available():
+            self.loco_error = (
+                "Unitree ONNX недоступна: нет пакета onnxruntime "
+                "(pip install onnxruntime / пересоберите exe с demo extras)."
+            )
+        else:
             try:
                 self.loco = UnitreeLocomotion(self.model, goal_xy=self.goal_xy)
             except Exception as exc:  # pragma: no cover - env/asset issues
                 self.loco = None
-                self._push_log(f"Unitree ONNX locomotion unavailable: {exc}")
+                self.loco_error = f"Unitree ONNX не загрузилась: {exc}"
+        if self.loco is None and self.loco_error:
+            self._push_log(self.loco_error)
+        # Политика walk/goto/jump без loco → тихие zeros; сбросить на безопасный режим.
+        if self.loco is None and self.policy in ("goto", "walk", "jump"):
+            self.policy = "zeros"
         self.goto_assist = None
         self._ensure_task()
         self.props_dirty = False
@@ -319,6 +331,8 @@ class DemoController:
         n = len(self.props_layout.props)
         self._push_log(f"loaded {self.scene_path.name} (props={n} cams={cams})")
         self.message = f"loaded {self.scene_path.name} (props={n})"
+        if self.loco_error:
+            self.message = f"{self.message}. {self.loco_error}"
         return self.status()
 
     def _push_log(self, line: str) -> None:
@@ -396,10 +410,17 @@ class DemoController:
         if policy == "mlp" and self.mlp_policy is None:
             raise ValueError("mlp policy requires load_checkpoint() first")
         if policy in ("goto", "walk", "jump") and self.loco is None:
-            raise ValueError(
-                "Unitree ONNX locomotion unavailable (install onnxruntime "
-                "and g1_demo/policies)"
+            detail = self.loco_error or (
+                "нет onnxruntime или файлов g1_demo/policies "
+                "(velocity/jumpingjacks)."
             )
+            self.message = (
+                f"политика={policy} недоступна — {detail} "
+                "Не переключаю на zeros молча: установите onnxruntime "
+                "и политики, затем Перезагрузка сцены."
+            )
+            self._push_log(self.message)
+            return self.status()
         if self.data is not None:
             if self.stand_assist is not None and policy != "stand":
                 self.stand_assist.clear_xfrc(self.data)
@@ -421,7 +442,15 @@ class DemoController:
             if policy == "jump" and self.loco is not None:
                 self.loco.reset(self.data)
                 self.loco.set_mode("jump")
-        self.message = f"policy={policy}"
+        if policy == "stand":
+            kind = "Unitree velocity ONNX" if self.loco is not None else "PD+assist"
+            self.message = f"политика=stand ({kind})"
+        elif policy in ("goto", "walk"):
+            self.message = f"политика={policy} (Unitree walk ONNX)"
+        elif policy == "jump":
+            self.message = "политика=jump (Unitree JumpingJacks ONNX)"
+        else:
+            self.message = f"policy={policy}"
         self._push_log(self.message)
         return self.status()
 
@@ -638,25 +667,32 @@ class DemoController:
             return self.status()
 
         if task == "avoid_obstacles":
-            # Обход → штатная Unitree walk-политика к цели (не sinusoid GotoAssist).
-            if self.policy in ("zeros", "hold", "stand", "manual", "jump"):
-                if self.loco is None:
-                    self.message = (
-                        "задача=обход недоступна: нет Unitree ONNX locomotion "
-                        "(onnxruntime + g1_demo/policies/velocity)."
-                    )
-                    self._push_log(self.message)
-                    return self.status()
-                if self.data is not None:
-                    self.loco.reset(self.data)
-                    self.loco.set_goal(*self.goal_xy)
-                    self.loco.set_mode("walk")
-                if self.stand_assist is not None and self.data is not None:
-                    self.stand_assist.clear_xfrc(self.data)
-                self.policy = "goto"
+            # Обход → всегда Unitree walk (goto), не zeros/mlp/sinusoid.
+            if self.loco is None:
+                # Не оставляем задачу=avoid + policy=zeros (падение без предупреждения).
+                self.task_name = "none"
+                self._ensure_task()
+                detail = self.loco_error or (
+                    "нет onnxruntime или g1_demo/policies/velocity."
+                )
+                self.message = (
+                    f"задача=обход недоступна — {detail} "
+                    "Политика не переключена на zeros: сначала поставьте "
+                    "onnxruntime и политики Unitree."
+                )
+                self._push_log(self.message)
+                self._sync_metrics_from_data()
+                return self.status()
+            if self.data is not None:
+                self.loco.reset(self.data)
+                self.loco.set_goal(*self.goal_xy)
+                self.loco.set_mode("walk")
+            if self.stand_assist is not None and self.data is not None:
+                self.stand_assist.clear_xfrc(self.data)
+            self.policy = "goto"
             self._sync_metrics_from_data()
             self.message = (
-                f"задача=обход; политика={self.policy} (Unitree walk ONNX); "
+                f"задача=обход; политика=goto (Unitree walk ONNX); "
                 f"цель=({self.goal_xy[0]:.2f},{self.goal_xy[1]:.2f}); "
                 f"props={len(self.props_layout.props)}. "
                 "Старт — робот идёт к цели штатной walk-политикой."
@@ -927,11 +963,30 @@ class DemoController:
         if self.episode_status in ("fallen", "success"):
             self.message = f"{self.episode_status}; restart first"
             return self.status()
+        # Обход / walk / jump без loco → zeros и мгновенное падение; блокируем старт.
+        if self.task_name == "avoid_obstacles" and self.policy == "zeros":
+            self.message = (
+                "Старт отклонён: задача=обход при политике=zeros. "
+                "Снова нажмите «обход» / «ходьба» (нужен Unitree ONNX)."
+            )
+            self._push_log(self.message)
+            return self.status()
+        if self.policy in ("goto", "walk", "jump") and self.loco is None:
+            detail = self.loco_error or "Unitree ONNX недоступна"
+            self.message = (
+                f"Старт отклонён: политика={self.policy}, но {detail}. "
+                "Не запускаю тихие zeros."
+            )
+            self._push_log(self.message)
+            return self.status()
         if isinstance(self.stand_task, AvoidObstacles) and self.data is not None:
             self.stand_task.on_reset(self.data)
         self.running = True
         self.episode_status = "running"
-        self.message = "running"
+        label = self.policy
+        if self.policy in ("goto", "walk") and self.loco is not None:
+            label = f"{self.policy}/Unitree-walk"
+        self.message = f"running · политика={label}"
         return self.status()
 
     def pause(self) -> DemoStatus:
@@ -972,6 +1027,15 @@ class DemoController:
                 return self.loco.apply(self.data)
             if self.policy == "stand" and self.stand_assist is not None and self.data is not None:
                 return self.stand_assist.apply(self.data)
+            # walk/goto/jump без loco — не маскируем нулями без статуса.
+            if self.policy != "stand":
+                self.running = False
+                if self.episode_status == "running":
+                    self.episode_status = "paused"
+                self.message = (
+                    f"политика={self.policy} без Unitree ONNX — остановлено "
+                    f"(не zeros). {self.loco_error or ''}".strip()
+                )
             return np.zeros(self.model.nu, dtype=float)
         if self.data is not None:
             if self.stand_assist is not None:

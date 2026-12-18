@@ -104,5 +104,8 @@ def test_avoid_obstacles_task_selectable():
     st = ctrl.set_task("avoid_obstacles")
     assert st.task == "avoid_obstacles"
     assert "обход" in st.message or "goal=" in st.message
+    # Обход обязан активировать Unitree walk (goto), не zeros.
+    if ctrl.loco is not None:
+        assert st.policy == "goto"
     ctrl.start()
     assert ctrl.tick()

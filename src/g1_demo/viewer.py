@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from multiprocessing import Process, Queue
 from pathlib import Path
+from queue import Empty
 
 import mujoco
 from mujoco import viewer as mj_viewer
@@ -311,8 +312,12 @@ def run_native_viewer(
                             if msg.get("cmd") == "quit":
                                 user_quit = True
                             else:
-                                _apply_command(ctrl, msg, cam=handle.cam)
-                    except Exception:
+                                try:
+                                    _apply_command(ctrl, msg, cam=handle.cam)
+                                except Exception as exc:  # noqa: BLE001 — UI toast
+                                    ctrl.message = f"ошибка команды: {exc}"
+                                    ctrl._push_log(ctrl.message)
+                    except Empty:
                         pass
 
                 if ctrl.viewer_reload_requested:
