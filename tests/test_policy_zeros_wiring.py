@@ -95,6 +95,9 @@ def test_status_summary_shows_active_policy_after_avoid():
     ctrl.load()
     st = ctrl.set_task("avoid_obstacles")
     text = _status_summary(st)
-    assert "политика=goto" in text
+    # RU-лейблы на панели; внутренние имена — в message / DemoStatus.policy.
+    assert "политика=к цели" in text or "политика=goto" in text
     assert "политика=zeros" not in text
-    assert "задача=avoid_obstacles" in text
+    assert "задача=обход" in text or "задача=avoid_obstacles" in text
+    assert st.policy == "goto"
+    assert st.task == "avoid_obstacles"
