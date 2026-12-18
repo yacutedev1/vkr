@@ -15,6 +15,7 @@ import mujoco
 import numpy as np
 
 from g1_device.joint_map import actuator_map
+from g1_demo.local_planner import ObstacleDisk, plan_waypoint
 
 try:
     import onnxruntime as ort
@@ -132,6 +133,9 @@ class UnitreeLocomotion:
         self._last_action = np.zeros(29, dtype=np.float64)
         self._q_des = np.zeros(29, dtype=np.float64)
         self._cmd = np.zeros(3, dtype=np.float64)
+        self._obstacles: list[ObstacleDisk] = []
+        self._waypoint_xy: tuple[float, float] = self.goal_xy
+        self._prefer_side: float | None = None
 
         pelvis = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, PELVIC_BODY)
         if pelvis < 0:
@@ -179,6 +183,11 @@ class UnitreeLocomotion:
 
     def set_goal(self, x: float, y: float) -> None:
         self.goal_xy = (float(x), float(y))
+        self._waypoint_xy = self.goal_xy
+
+    def set_obstacles(self, obstacles: list[ObstacleDisk] | tuple[ObstacleDisk, ...] | None) -> None:
+        """Диски props для локального планировщика (пусто = прямой goto)."""
+        self._obstacles = list(obstacles or ())
 
     def set_mode(self, mode: ModeName) -> None:
         if mode not in ("stand", "walk", "jump"):
@@ -198,6 +207,8 @@ class UnitreeLocomotion:
         self._last_action[:] = 0.0
         self._motion_i = 0
         self._cmd[:] = 0.0
+        self._prefer_side = None
+        self._waypoint_xy = self.goal_xy
         self._q_des[:] = self._walk.default_pos
         q = data.qpos[3:7]
         self._jump_init_yaw = _yaw_from_quat(q)
@@ -238,27 +249,52 @@ class UnitreeLocomotion:
 
     def _command_toward_goal(self, data: mujoco.MjData) -> np.ndarray:
         pid = self._pelvis_id
-        dx = self.goal_xy[0] - float(data.xpos[pid, 0])
-        dy = self.goal_xy[1] - float(data.xpos[pid, 1])
-        dist = math.hypot(dx, dy)
-        if dist < self.goal_tol:
+        px = float(data.xpos[pid, 0])
+        py = float(data.xpos[pid, 1])
+        gx, gy = self.goal_xy
+        dist_goal = math.hypot(gx - px, gy - py)
+        if dist_goal < self.goal_tol:
+            self._waypoint_xy = (gx, gy)
             return np.zeros(3, dtype=np.float64)
+
+        # Локальный планировщик: cmd на промежуточный waypoint вокруг props.
+        if self._prefer_side is None and self._obstacles:
+            self._prefer_side = 1.0 if (gy - py) >= 0.0 else -1.0
+        wx, wy = plan_waypoint(
+            (px, py),
+            (gx, gy),
+            self._obstacles,
+            prefer_side=self._prefer_side,
+        )
+        self._waypoint_xy = (wx, wy)
+
+        dx = wx - px
+        dy = wy - py
+        dist = math.hypot(dx, dy)
+        if dist < max(0.12, self.goal_tol * 0.5):
+            # Дошли до offset — целимся в финальную цель (следующий тик пересчитает).
+            dx, dy = gx - px, gy - py
+            dist = math.hypot(dx, dy)
+            if dist < self.goal_tol:
+                return np.zeros(3, dtype=np.float64)
+
         yaw = _yaw_from_quat(data.qpos[3:7])
         # World → body (yaw only)
         c, s = math.cos(yaw), math.sin(yaw)
         bx = c * dx + s * dy
         by = -s * dx + c * dy
-        # Desired heading toward goal
+        # Desired heading toward waypoint (not through the box)
         desired_yaw = math.atan2(dy, dx)
         yaw_err = (desired_yaw - yaw + math.pi) % (2.0 * math.pi) - math.pi
         wz = float(np.clip(self.yaw_gain * yaw_err, -self.max_yaw_rate, self.max_yaw_rate))
         speed = self.walk_speed
-        if dist < 0.8:
-            speed *= dist / 0.8
+        # Ближе к финальной цели — тормозим; у waypoint оставляем ход.
+        if dist_goal < 0.8:
+            speed *= max(0.25, dist_goal / 0.8)
         n = math.hypot(bx, by) + 1e-9
         vx = speed * bx / n
         vy = speed * by / n
-        # Prefer forward walk; damp lateral when facing goal
+        # Prefer forward walk; damp lateral when facing waypoint
         if abs(yaw_err) < 0.35:
             vy *= 0.35
         return np.array([vx, vy, wz], dtype=np.float64)

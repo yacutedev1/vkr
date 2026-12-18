@@ -38,6 +38,7 @@ from g1_demo.sim_cameras import (
     render_sim_camera,
 )
 from g1_demo.video import render_frame, write_episode_video
+from g1_demo.local_planner import ObstacleDisk, obstacles_from_props
 from g1_demo.stand_assist import StandAssist
 from g1_demo.unitree_locomotion import UnitreeLocomotion, onnxruntime_available
 from g1_sim.episode import reset_episode
@@ -448,7 +449,10 @@ class DemoController:
         elif policy in ("goto", "walk"):
             self.message = f"политика={policy} (Unitree walk ONNX)"
         elif policy == "jump":
-            self.message = "политика=jump (Unitree JumpingJacks ONNX)"
+            self.message = (
+                "политика=jump (разминка / JumpingJacks ONNX — "
+                "не вертикальный прыжок; отдельного leap для G1 29dof нет)"
+            )
         else:
             self.message = f"policy={policy}"
         self._push_log(self.message)
@@ -692,7 +696,7 @@ class DemoController:
             self.policy = "goto"
             self._sync_metrics_from_data()
             self.message = (
-                f"задача=обход; политика=goto (Unitree walk ONNX); "
+                f"задача=обход; политика=goto (Unitree walk + объезд props); "
                 f"цель=({self.goal_xy[0]:.2f},{self.goal_xy[1]:.2f}); "
                 f"props={len(self.props_layout.props)}. "
                 "Старт — робот идёт к цели штатной walk-политикой."
@@ -731,6 +735,22 @@ class DemoController:
         self._sync_metrics_from_data()
         self.message = f"цель=({self.goal_xy[0]:.2f}, {self.goal_xy[1]:.2f})"
         return self.status()
+
+    def _obstacle_disks(self) -> list[ObstacleDisk]:
+        """Live XY props (mocap если есть) → диски для локального планировщика."""
+        props = self.props_layout.props
+        if not props:
+            return []
+        positions: list[tuple[float, float]] = []
+        for prop in props:
+            x, y = float(prop.pos[0]), float(prop.pos[1])
+            if self.model is not None and self.data is not None:
+                mid = prop_mocap_id(self.model, prop.id)
+                if mid is not None:
+                    x = float(self.data.mocap_pos[mid, 0])
+                    y = float(self.data.mocap_pos[mid, 1])
+            positions.append((x, y))
+        return obstacles_from_props(props, positions_xy=positions)
 
     def add_prop(self, prop_type: PropType = "box") -> DemoStatus:
         prop_id = self.props_layout.next_id(prop_type)
@@ -1024,6 +1044,8 @@ class DemoController:
                     self.loco.set_mode("jump")
                 else:
                     self.loco.set_mode("walk")
+                    # Обход / walk: cmd velocity вокруг live props, не прямой goto в куб.
+                    self.loco.set_obstacles(self._obstacle_disks())
                 return self.loco.apply(self.data)
             if self.policy == "stand" and self.stand_assist is not None and self.data is not None:
                 return self.stand_assist.apply(self.data)

@@ -411,8 +411,8 @@ def _add_task_section(dpg: Any, put: Any) -> None:
             _tip(
                 dpg,
                 b_avoid,
-                "Включает Unitree walk ONNX (политика=goto) к цели. "
-                "Без onnxruntime — явная ошибка, не zeros.",
+                "Unitree walk ONNX (политика=goto) к цели с объездом props "
+                "(локальный waypoint planner). Без onnxruntime — явная ошибка, не zeros.",
             )
 
         _gap(dpg)
@@ -446,10 +446,16 @@ def _add_task_section(dpg: Any, put: Any) -> None:
                     callback=lambda: put("set_policy", policy="walk"),
                     width=64,
                 )
-                dpg.add_button(
-                    label="прыжок",
+                b_jacks = dpg.add_button(
+                    label="разминка",
                     callback=lambda: put("set_policy", policy="jump"),
-                    width=64,
+                    width=80,
+                )
+                _tip(
+                    dpg,
+                    b_jacks,
+                    "Jumping jacks (махи руками/ногами на месте). "
+                    "Это не вертикальный прыжок: отдельного leap ONNX для G1 29dof нет.",
                 )
             with dpg.group(horizontal=True):
                 dpg.add_button(
