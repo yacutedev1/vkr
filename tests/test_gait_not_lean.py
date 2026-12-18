@@ -1,4 +1,4 @@
-"""Регрессия: обход даёт шаги (антифаза ног), не lean-only root tilt."""
+"""Регрессия: обход даёт шаги (антифаза ног), не lean-only / cruise-arabesque."""
 
 from __future__ import annotations
 
@@ -25,11 +25,18 @@ def _leg_series(ctrl: DemoController, n_steps: int = 1600) -> dict[str, np.ndarr
         "right_hip_pitch",
         "left_knee",
         "right_knee",
+        "waist_pitch",
     )
     series = {n: [] for n in names}
     lid = mujoco.mj_name2id(ctrl.model, mujoco.mjtObj.mjOBJ_BODY, "left_ankle_roll_link")
     rid = mujoco.mj_name2id(ctrl.model, mujoco.mjtObj.mjOBJ_BODY, "right_ankle_roll_link")
+    pid = mujoco.mj_name2id(ctrl.model, mujoco.mjtObj.mjOBJ_BODY, "pelvis")
+    tid = mujoco.mj_name2id(ctrl.model, mujoco.mjtObj.mjOBJ_BODY, "torso_link")
     foot_dx: list[float] = []
+    foot_z_l: list[float] = []
+    foot_z_r: list[float] = []
+    upright: list[float] = []
+    torso_up: list[float] = []
     for _ in range(n_steps):
         if not ctrl.tick():
             break
@@ -38,8 +45,16 @@ def _leg_series(ctrl: DemoController, n_steps: int = 1600) -> dict[str, np.ndarr
         foot_dx.append(
             float(ctrl.data.xpos[lid, 0]) - float(ctrl.data.xpos[rid, 0])
         )
+        foot_z_l.append(float(ctrl.data.xpos[lid, 2]))
+        foot_z_r.append(float(ctrl.data.xpos[rid, 2]))
+        upright.append(float(ctrl.data.xmat[pid].reshape(3, 3)[:, 2][2]))
+        torso_up.append(float(ctrl.data.xmat[tid].reshape(3, 3)[:, 2][2]))
     out = {n: np.asarray(v, dtype=float) for n, v in series.items()}
     out["foot_dx"] = np.asarray(foot_dx, dtype=float)
+    out["foot_z_l"] = np.asarray(foot_z_l, dtype=float)
+    out["foot_z_r"] = np.asarray(foot_z_r, dtype=float)
+    out["upright"] = np.asarray(upright, dtype=float)
+    out["torso_upright"] = np.asarray(torso_up, dtype=float)
     return out
 
 
@@ -97,6 +112,64 @@ def test_goto_gait_is_antiphase_not_lean_only():
         f"feet must step relative to each other, not stay glued: "
         f"foot_dx span={foot_rel_span:.4f}"
     )
+
+
+def test_goto_gait_stays_upright_with_swing_clearance():
+    """Natural walk: upright≈1, клиренс колена/стопы, без длительного arabesque."""
+    ctrl = DemoController(mode="continuous", policy="zeros")
+    ctrl.load()
+    ctrl.set_task("stand_balance")
+    ctrl.set_task("avoid_obstacles")
+    assert ctrl.policy == "goto"
+    ctrl.set_goal(2.0, 0.0)
+    ctrl.start()
+    series = _leg_series(ctrl, n_steps=2000)
+    st = ctrl.status()
+    assert st.episode_status != "fallen", f"fallen at step {st.steps_done}"
+
+    upright = series["upright"]
+    assert float(np.mean(upright)) > 0.97, (
+        f"mean pelvis upright too low: {float(np.mean(upright)):.3f}"
+    )
+    assert float(np.percentile(upright, 5)) > 0.92, (
+        f"pelvis upright p5 too low: {float(np.percentile(upright, 5)):.3f}"
+    )
+    # Визуальный lean был в waist/torso при upright pelvis.
+    torso_up = series["torso_upright"]
+    assert float(np.mean(torso_up)) > 0.95, (
+        f"mean torso upright too low (waist lean): {float(np.mean(torso_up)):.3f}"
+    )
+    assert float(np.percentile(torso_up, 5)) > 0.88, (
+        f"torso upright p5 too low: {float(np.percentile(torso_up, 5)):.3f}"
+    )
+    waist = series["waist_pitch"]
+    assert float(np.mean(np.abs(waist))) < 0.20, (
+        f"waist_pitch drift too large: mean|q|={float(np.mean(np.abs(waist))):.3f}"
+    )
+
+    knee_max = float(
+        max(np.max(series["left_knee"]), np.max(series["right_knee"]))
+    )
+    assert knee_max > 0.55, (
+        f"swing knee flexion too small for clearance: knee_max={knee_max:.3f}"
+    )
+    foot_clear = float(
+        max(np.ptp(series["foot_z_l"]), np.ptp(series["foot_z_r"]))
+    )
+    assert foot_clear > 0.08, (
+        f"foot height span too small (shuffling): clear={foot_clear:.3f}"
+    )
+
+    lh = series["left_hip_pitch"]
+    rh = series["right_hip_pitch"]
+    # G1 hip+: бедро назад (arabesque). PR #19 sinusoid била в +hip.
+    # Natural walk: swing в hip−; длительный сильный +hip — регрессия.
+    rear_frac = float(np.mean((lh > 0.40) | (rh > 0.40)))
+    assert rear_frac < 0.30, (
+        f"too much time with hip extended rear (arabesque): frac={rear_frac:.3f}"
+    )
+    assert ctrl.goto_assist is not None
+    assert float(ctrl.goto_assist.hip_rear) <= 0.10
 
 
 def test_legacy_avoid_xy_progress_still_holds():
