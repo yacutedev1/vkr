@@ -3,6 +3,9 @@
 Может работать:
 - companion: шлёт команды в Queue (рядом с mujoco.viewer);
 - embedded: рисует offscreen-кадр MuJoCo внутри окна.
+
+Layout: пять смысловых групп (Симуляция / Задача / Камера / Сенсоры / Логи),
+короткие заголовки, подсказки в tooltip, единый ритм отступов.
 """
 
 from __future__ import annotations
@@ -36,6 +39,12 @@ _STATUS_LABELS = {
     "success": "УСПЕХ (цель)",
 }
 
+# Ритм панели: ширина полей и отступ между блоками.
+_FIELD_W = 168
+_SLIDER_W = 200
+_GAP = 10
+_PANEL_W = 400
+
 
 def _bind_cyrillic_font(dpg: Any) -> None:
     """Подключить TTF с кириллицей как default font, если файл найден."""
@@ -46,6 +55,71 @@ def _bind_cyrillic_font(dpg: Any) -> None:
             with dpg.font(str(path), 15) as font:
                 dpg.bind_font(font)
         return
+
+
+def _apply_panel_theme(dpg: Any) -> None:
+    """Спокойная графитовая тема без purple/glow."""
+    with dpg.theme() as theme:
+        with dpg.theme_component(dpg.mvAll):
+            dpg.add_theme_color(dpg.mvThemeCol_WindowBg, (24, 26, 28, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_ChildBg, (24, 26, 28, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_PopupBg, (32, 34, 36, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_Border, (58, 62, 66, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_FrameBg, (38, 41, 44, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_FrameBgHovered, (48, 52, 56, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_FrameBgActive, (56, 60, 64, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_TitleBg, (28, 30, 32, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_TitleBgActive, (36, 38, 40, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_Button, (44, 48, 52, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (62, 68, 72, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (78, 86, 90, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_Header, (42, 48, 52, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_HeaderHovered, (54, 62, 66, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_HeaderActive, (68, 78, 82, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_Text, (228, 226, 222, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_TextDisabled, (140, 138, 134, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_Separator, (58, 62, 66, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_CheckMark, (196, 168, 112, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_SliderGrab, (168, 148, 108, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_SliderGrabActive, (196, 168, 112, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_ScrollbarBg, (24, 26, 28, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_ScrollbarGrab, (72, 76, 80, 255))
+            dpg.add_theme_style(dpg.mvStyleVar_FrameRounding, 3)
+            dpg.add_theme_style(dpg.mvStyleVar_WindowRounding, 4)
+            dpg.add_theme_style(dpg.mvStyleVar_ChildRounding, 3)
+            dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 7, 5)
+            dpg.add_theme_style(dpg.mvStyleVar_ItemSpacing, 8, 8)
+            dpg.add_theme_style(dpg.mvStyleVar_IndentSpacing, 14)
+            dpg.add_theme_style(dpg.mvStyleVar_ScrollbarSize, 12)
+    dpg.bind_theme(theme)
+
+
+def _tip(dpg: Any, parent: Any, text: str) -> None:
+    """Короткий tooltip вместо длинного лейбла на панели."""
+    with dpg.tooltip(parent):
+        dpg.add_text(text, wrap=280)
+
+
+def _gap(dpg: Any) -> None:
+    dpg.add_spacer(height=_GAP)
+
+
+def _subhead(dpg: Any, title: str) -> None:
+    dpg.add_text(title, color=(168, 164, 156, 255))
+
+
+def _status_summary(st: DemoStatus) -> str:
+    """Компактная строка статуса — всегда на виду."""
+    ep = _STATUS_LABELS.get(st.episode_status, st.episode_status)
+    fall = "ПАДЕНИЕ" if st.fallen else "ок"
+    steps = f"{st.steps_done}"
+    if st.mode != "continuous":
+        steps = f"{st.steps_done}/{st.steps_target}"
+    return (
+        f"{ep} · t={st.time:.2f} · шаги {steps} · {st.sim_speed}×\n"
+        f"задача={st.task} · политика={st.policy} · upright={st.upright:.2f}\n"
+        f"{st.message or '—'}"
+    )
 
 
 def _status_lines(st: DemoStatus) -> str:
@@ -123,367 +197,548 @@ def _empty_status() -> DemoStatus:
     )
 
 
-def _add_common_controls(dpg: Any, put: Any, *, embedded: bool = False) -> None:
-    """Общие секции панели (русский UI)."""
-    dpg.add_text("Сцена / симуляция")
-    with dpg.group(horizontal=True):
-        dpg.add_button(label="Загрузить сцену", callback=lambda: put("load"))
-        dpg.add_button(label="Перезапуск", callback=lambda: put("restart"))
-    with dpg.group(horizontal=True):
-        dpg.add_button(label="Старт", callback=lambda: put("start"))
-        dpg.add_button(label="Пауза", callback=lambda: put("pause"))
-        dpg.add_button(label="Шаг", callback=lambda: put("step_once"))
+def _add_simulation_section(dpg: Any, put: Any) -> None:
+    with dpg.collapsing_header(label="Симуляция", default_open=True):
+        _subhead(dpg, "Воспроизведение")
+        with dpg.group(horizontal=True):
+            b = dpg.add_button(label="Загрузить", callback=lambda: put("load"), width=88)
+            _tip(dpg, b, "Загрузить сцену MuJoCo")
+            dpg.add_button(label="Перезапуск", callback=lambda: put("restart"), width=96)
+        with dpg.group(horizontal=True):
+            dpg.add_button(label="Старт", callback=lambda: put("start"), width=72)
+            dpg.add_button(label="Пауза", callback=lambda: put("pause"), width=72)
+            dpg.add_button(label="Шаг", callback=lambda: put("step_once"), width=72)
 
-    dpg.add_separator()
-    dpg.add_text("Скорость симуляции")
-    with dpg.group(horizontal=True):
-        dpg.add_button(label="0.25×", callback=lambda: put("set_sim_speed", speed=0.25))
-        dpg.add_button(label="1×", callback=lambda: put("set_sim_speed", speed=1.0))
-        dpg.add_button(label="2×", callback=lambda: put("set_sim_speed", speed=2.0))
-
-    dpg.add_separator()
-    dpg.add_text("Камера вида (viewer / free)")
-    with dpg.group(horizontal=True):
-        dpg.add_button(
-            label="По умолч.",
-            callback=lambda: put("set_camera", preset="default"),
-        )
-        dpg.add_button(label="Спереди", callback=lambda: put("set_camera", preset="front"))
-        dpg.add_button(label="Сбоку", callback=lambda: put("set_camera", preset="side"))
-        dpg.add_button(label="Сверху", callback=lambda: put("set_camera", preset="top"))
-
-    dpg.add_separator()
-    dpg.add_text("Превью sim-камеры (не USB)")
-    with dpg.group(horizontal=True):
-        dpg.add_button(
-            label="Борт вперёд",
-            callback=lambda: put("set_preview_camera", name="onboard_front"),
-        )
-        dpg.add_button(
-            label="Борт вниз",
-            callback=lambda: put("set_preview_camera", name="onboard_down"),
-        )
-        dpg.add_button(
-            label="Обзор сцены",
-            callback=lambda: put("set_preview_camera", name="scene_overview"),
-        )
-    with dpg.group(horizontal=True):
-        dpg.add_button(
-            label="Free/пресет",
-            callback=lambda: put("set_preview_camera", name="free"),
-        )
-        dpg.add_button(label="Обновить кадр", callback=lambda: put("refresh_preview"))
-        dpg.add_button(
-            label="Пауза превью",
-            callback=lambda: put("set_preview_paused", paused=True),
-        )
-        dpg.add_button(
-            label="Превью ВКЛ",
-            callback=lambda: put("set_preview_paused", paused=False),
-        )
-    dpg.add_text(
-        "Картинка — рендер MuJoCo с бортовой/обзорной камеры сцены. "
-        "USB-вебкамера не подключена (для twin важнее sim)."
-    )
-
-    dpg.add_separator()
-    dpg.add_text("Режим прогона")
-    with dpg.group(horizontal=True):
-        dpg.add_button(
-            label="Непрерывно",
-            callback=lambda: put("set_mode", mode="continuous"),
-        )
-        dpg.add_button(
-            label="Шаги",
-            callback=lambda: put("set_mode", mode="steps"),
-        )
-    dpg.add_input_int(
-        label="лимит шагов",
-        default_value=100,
-        min_value=0,
-        max_value=1_000_000,
-        tag="steps_target",
-        width=120,
-        callback=lambda: put(
-            "set_mode",
-            mode="steps",
-            steps_target=int(dpg.get_value("steps_target")),
-        ),
-    )
-
-    dpg.add_separator()
-    dpg.add_text("Задача (MVP)")
-    with dpg.group(horizontal=True):
-        dpg.add_button(label="нет", callback=lambda: put("set_task", task="none"))
-        dpg.add_button(
-            label="стойка",
-            callback=lambda: put("set_task", task="stand_balance"),
-        )
-        dpg.add_button(
-            label="обход",
-            callback=lambda: put("set_task", task="avoid_obstacles"),
-        )
-    dpg.add_text("Цель обхода (waypoint xy)")
-    with dpg.group(horizontal=True):
-        dpg.add_input_float(label="goal_x", default_value=2.0, tag="goal_x", width=90)
-        dpg.add_input_float(label="goal_y", default_value=0.0, tag="goal_y", width=90)
-    dpg.add_button(
-        label="Задать цель",
-        callback=lambda: put(
-            "set_goal",
-            x=float(dpg.get_value("goal_x")),
-            y=float(dpg.get_value("goal_y")),
-        ),
-    )
-
-    dpg.add_separator()
-    dpg.add_text("Логи")
-    dpg.add_input_text(
-        label="файл лога",
-        default_value="demo_ui_log.txt",
-        tag="log_file",
-        width=200,
-    )
-    with dpg.group(horizontal=True):
-        dpg.add_button(
-            label="Сохранить лог",
-            callback=lambda: put("save_log", path=dpg.get_value("log_file")),
-        )
-        dpg.add_button(label="Копировать лог", callback=lambda: put("copy_log"))
-    dpg.add_button(
-        label="Путь эксперимента",
-        callback=lambda: put("show_experiment_path"),
-    )
-
-    dpg.add_separator()
-    dpg.add_text("Объекты сцены (физика)")
-    with dpg.group(horizontal=True):
-        dpg.add_button(label="+ коробка", callback=lambda: put("add_prop", prop_type="box"))
-        dpg.add_button(
-            label="+ цилиндр",
-            callback=lambda: put("add_prop", prop_type="cylinder"),
-        )
-        dpg.add_button(label="+ сфера", callback=lambda: put("add_prop", prop_type="sphere"))
-    dpg.add_input_text(
-        label="id объекта",
-        default_value="",
-        tag="prop_id",
-        width=160,
-    )
-    with dpg.group(horizontal=True):
-        dpg.add_button(
-            label="Выбрать",
-            callback=lambda: put("select_prop", prop_id=dpg.get_value("prop_id")),
-        )
-        dpg.add_button(label="Удалить", callback=lambda: put("remove_prop"))
-    dpg.add_text("Позиция / размер / yaw")
-    with dpg.group(horizontal=True):
-        dpg.add_input_float(label="x", default_value=1.2, tag="prop_x", width=80)
-        dpg.add_input_float(label="y", default_value=0.0, tag="prop_y", width=80)
-        dpg.add_input_float(label="z", default_value=0.25, tag="prop_z", width=80)
-    with dpg.group(horizontal=True):
-        dpg.add_input_float(label="sx", default_value=0.25, tag="prop_sx", width=80)
-        dpg.add_input_float(label="sy", default_value=0.25, tag="prop_sy", width=80)
-        dpg.add_input_float(label="sz", default_value=0.25, tag="prop_sz", width=80)
-    dpg.add_input_float(label="yaw°", default_value=0.0, tag="prop_yaw", width=80)
-    dpg.add_button(
-        label="Записать позу/размер",
-        callback=lambda: put(
-            "update_prop",
-            x=float(dpg.get_value("prop_x")),
-            y=float(dpg.get_value("prop_y")),
-            z=float(dpg.get_value("prop_z")),
-            sx=float(dpg.get_value("prop_sx")),
-            sy=float(dpg.get_value("prop_sy")),
-            sz=float(dpg.get_value("prop_sz")),
-            yaw_deg=float(dpg.get_value("prop_yaw")),
-        ),
-    )
-    dpg.add_button(
-        label="Применить к физике",
-        callback=lambda: put("apply_props"),
-    )
-    dpg.add_input_text(
-        label="layout",
-        default_value="props_layout.json",
-        tag="props_path",
-        width=200,
-    )
-    with dpg.group(horizontal=True):
-        dpg.add_button(
-            label="Сохранить layout",
-            callback=lambda: put("save_props", path=dpg.get_value("props_path")),
-        )
-        dpg.add_button(
-            label="Загрузить layout",
-            callback=lambda: put("load_props", path=dpg.get_value("props_path")),
-        )
-    dpg.add_text("Сдвиг на сцене (mocap, без reload позы)")
-    with dpg.group(horizontal=True):
-        dpg.add_button(
-            label="Сдвиг ВКЛ",
-            callback=lambda: put("set_drag_mode", enabled=True),
-        )
-        dpg.add_button(
-            label="Сдвиг ВЫКЛ",
-            callback=lambda: put("set_drag_mode", enabled=False),
-        )
-    with dpg.group(horizontal=True):
-        dpg.add_button(label="←", callback=lambda: put("nudge_prop", dx=-0.05))
-        dpg.add_button(label="→", callback=lambda: put("nudge_prop", dx=0.05))
-        dpg.add_button(label="↑", callback=lambda: put("nudge_prop", dy=0.05))
-        dpg.add_button(label="↓", callback=lambda: put("nudge_prop", dy=-0.05))
-        dpg.add_button(label="z+", callback=lambda: put("nudge_prop", dz=0.05))
-        dpg.add_button(label="z-", callback=lambda: put("nudge_prop", dz=-0.05))
-    dpg.add_button(
-        label="Синхронизировать сцену",
-        callback=lambda: put("nudge_prop", dx=0.0, dy=0.0, dz=0.0, apply=True),
-    )
-    dpg.add_text(
-        "1) Добавить объект → «Применить к физике» (один раз).\n"
-        "2) Native viewer: двойной клик по объекту, Ctrl+ПКМ тянуть.\n"
-        "3) Embedded: «Сдвиг ВКЛ» и тянуть мышью по кадру.\n"
-        "4) Стрелки ←→↑↓ двигают сразу. Reload только для размера/добавления."
-    )
-
-    dpg.add_separator()
-    dpg.add_text("Политика")
-    with dpg.group(horizontal=True):
-        dpg.add_button(label="нули", callback=lambda: put("set_policy", policy="zeros"))
-        dpg.add_button(label="hold", callback=lambda: put("set_policy", policy="hold"))
-        dpg.add_button(label="stand", callback=lambda: put("set_policy", policy="stand"))
-        dpg.add_button(label="goto", callback=lambda: put("set_policy", policy="goto"))
-        dpg.add_button(label="mlp", callback=lambda: put("set_policy", policy="mlp"))
-        dpg.add_button(
-            label="ручная",
-            callback=lambda: put("set_policy", policy="manual"),
-        )
-    dpg.add_input_text(
-        label="чекпоинт",
-        default_value="stand_balance_policy.npz",
-        tag="ckpt_path",
-        width=220,
-    )
-    dpg.add_button(
-        label="Загрузить чекпоинт",
-        callback=lambda: put("load_checkpoint", path=dpg.get_value("ckpt_path")),
-    )
-    with dpg.group(horizontal=True):
-        dpg.add_button(
-            label="До (база)",
-            callback=lambda: put("capture_before"),
-        )
-        dpg.add_button(
-            label="После (политика)",
-            callback=lambda: put("run_after"),
-        )
-    dpg.add_button(
-        label="Обучить обход (CPU)",
-        callback=lambda: put(
-            "train_avoid",
-            out=dpg.get_value("ckpt_path") or "avoid_obstacles_policy.npz",
-        ),
-    )
-    dpg.add_text(
-        "Обход: обучить → До (база) → загрузить чекпоинт → После (политика)."
-    )
-
-    dpg.add_separator()
-    dpg.add_text("Слайдеры суставов (группа → цели ctrl)")
-    with dpg.group(horizontal=True):
-        for gname, label in (
-            ("left_leg", "нога L"),
-            ("right_leg", "нога R"),
-            ("waist", "талия"),
-            ("left_arm", "рука L"),
-            ("right_arm", "рука R"),
-        ):
+        _gap(dpg)
+        _subhead(dpg, "Скорость")
+        with dpg.group(horizontal=True):
             dpg.add_button(
-                label=label,
-                callback=lambda s=gname: put("set_joint_group", group=s),
+                label="0.25×",
+                callback=lambda: put("set_sim_speed", speed=0.25),
+                width=64,
             )
-    # До 7 слайдеров на группу; индексы обновляются командой sync из статуса.
-    for i in range(7):
-        dpg.add_slider_float(
-            label=f"сустав[{i}]",
-            default_value=0.0,
-            min_value=-1.0,
-            max_value=1.0,
-            tag=f"joint_slider_{i}",
-            width=180,
-            callback=lambda sender, app_data, user_data=i: put(
-                "set_joint_slider",
-                slot=user_data,
-                value=float(app_data),
-            ),
-        )
-    dpg.add_button(
-        label="Применить цели (пауза/ручная)",
-        callback=lambda: put("apply_manual"),
-    )
-
-    dpg.add_separator()
-    dpg.add_text("Эксперимент (props+цель+seed→отчёт+график+видео)")
-    dpg.add_input_int(label="seed", default_value=0, tag="exp_seed", width=100)
-    dpg.add_input_text(
-        label="папка",
-        default_value="experiment_out",
-        tag="exp_dir",
-        width=200,
-    )
-    dpg.add_button(
-        label="Запустить эксперимент",
-        callback=lambda: put(
-            "run_experiment",
-            out_dir=dpg.get_value("exp_dir"),
-            seed=int(dpg.get_value("exp_seed")),
-            checkpoint=dpg.get_value("ckpt_path"),
-            steps_target=int(dpg.get_value("steps_target")),
-        ),
-    )
-    dpg.add_button(
-        label="Записать видео эпизода",
-        callback=lambda: put(
-            "record_video",
-            path=str(Path(dpg.get_value("exp_dir") or "experiment_out") / "episode.gif"),
-        ),
-    )
-    dpg.add_text(
-        "Эксперимент пишет config/metrics/summary, twin-отчёт, "
-        "trajectory_vs_goal.svg и episode.gif. Зелёный маркер на сцене — цель."
-    )
-
-    dpg.add_separator()
-    dpg.add_text("Журнал RunLog")
-    dpg.add_input_text(
-        label="путь",
-        default_value="demo_run.npz",
-        tag="log_path",
-        width=220,
-    )
-    with dpg.group(horizontal=True):
-        dpg.add_button(
-            label="Сохранить NPZ",
-            callback=lambda: put("save", path=dpg.get_value("log_path")),
-        )
-        dpg.add_button(
-            label="Replay",
-            callback=lambda: put("replay", path=dpg.get_value("log_path")),
-        )
-        if not embedded:
             dpg.add_button(
-                label="Сравнить replay",
+                label="1×",
+                callback=lambda: put("set_sim_speed", speed=1.0),
+                width=48,
+            )
+            dpg.add_button(
+                label="2×",
+                callback=lambda: put("set_sim_speed", speed=2.0),
+                width=48,
+            )
+
+        _gap(dpg)
+        _subhead(dpg, "Режим")
+        with dpg.group(horizontal=True):
+            dpg.add_button(
+                label="Непрерывно",
+                callback=lambda: put("set_mode", mode="continuous"),
+                width=100,
+            )
+            dpg.add_button(
+                label="Шаги",
+                callback=lambda: put("set_mode", mode="steps"),
+                width=72,
+            )
+        with dpg.group(horizontal=True):
+            dpg.add_text("лимит")
+            dpg.add_input_int(
+                label="##steps_target",
+                default_value=100,
+                min_value=0,
+                max_value=1_000_000,
+                tag="steps_target",
+                width=100,
+                callback=lambda: put(
+                    "set_mode",
+                    mode="steps",
+                    steps_target=int(dpg.get_value("steps_target")),
+                ),
+            )
+
+        _gap(dpg)
+        with dpg.collapsing_header(label="Объекты сцены", default_open=False) as props_hdr:
+            dpg.set_item_indent(props_hdr, 10)
+            with dpg.group(horizontal=True):
+                dpg.add_button(
+                    label="+ коробка",
+                    callback=lambda: put("add_prop", prop_type="box"),
+                    width=88,
+                )
+                dpg.add_button(
+                    label="+ цилиндр",
+                    callback=lambda: put("add_prop", prop_type="cylinder"),
+                    width=96,
+                )
+                dpg.add_button(
+                    label="+ сфера",
+                    callback=lambda: put("add_prop", prop_type="sphere"),
+                    width=80,
+                )
+            with dpg.group(horizontal=True):
+                dpg.add_text("id")
+                dpg.add_input_text(
+                    label="##prop_id",
+                    default_value="",
+                    tag="prop_id",
+                    width=_FIELD_W,
+                )
+            with dpg.group(horizontal=True):
+                dpg.add_button(
+                    label="Выбрать",
+                    callback=lambda: put("select_prop", prop_id=dpg.get_value("prop_id")),
+                    width=80,
+                )
+                dpg.add_button(label="Удалить", callback=lambda: put("remove_prop"), width=80)
+
+            _subhead(dpg, "Поза / размер")
+            with dpg.group(horizontal=True):
+                dpg.add_text("xyz")
+                dpg.add_input_float(label="##prop_x", default_value=1.2, tag="prop_x", width=64)
+                dpg.add_input_float(label="##prop_y", default_value=0.0, tag="prop_y", width=64)
+                dpg.add_input_float(label="##prop_z", default_value=0.25, tag="prop_z", width=64)
+            with dpg.group(horizontal=True):
+                dpg.add_text("size")
+                dpg.add_input_float(label="##prop_sx", default_value=0.25, tag="prop_sx", width=64)
+                dpg.add_input_float(label="##prop_sy", default_value=0.25, tag="prop_sy", width=64)
+                dpg.add_input_float(label="##prop_sz", default_value=0.25, tag="prop_sz", width=64)
+            with dpg.group(horizontal=True):
+                dpg.add_text("yaw°")
+                dpg.add_input_float(label="##prop_yaw", default_value=0.0, tag="prop_yaw", width=70)
+            with dpg.group(horizontal=True):
+                b_pose = dpg.add_button(
+                    label="Записать",
+                    callback=lambda: put(
+                        "update_prop",
+                        x=float(dpg.get_value("prop_x")),
+                        y=float(dpg.get_value("prop_y")),
+                        z=float(dpg.get_value("prop_z")),
+                        sx=float(dpg.get_value("prop_sx")),
+                        sy=float(dpg.get_value("prop_sy")),
+                        sz=float(dpg.get_value("prop_sz")),
+                        yaw_deg=float(dpg.get_value("prop_yaw")),
+                    ),
+                    width=88,
+                )
+                _tip(dpg, b_pose, "Записать позу и размер выбранного объекта")
+                b_phys = dpg.add_button(
+                    label="В физику",
+                    callback=lambda: put("apply_props"),
+                    width=88,
+                )
+                _tip(dpg, b_phys, "Применить объекты к физике (reload MJCF)")
+
+            with dpg.group(horizontal=True):
+                dpg.add_text("layout")
+                dpg.add_input_text(
+                    label="##props_path",
+                    default_value="props_layout.json",
+                    tag="props_path",
+                    width=_FIELD_W,
+                )
+            with dpg.group(horizontal=True):
+                dpg.add_button(
+                    label="Сохранить",
+                    callback=lambda: put("save_props", path=dpg.get_value("props_path")),
+                    width=88,
+                )
+                dpg.add_button(
+                    label="Загрузить",
+                    callback=lambda: put("load_props", path=dpg.get_value("props_path")),
+                    width=88,
+                )
+
+            _gap(dpg)
+            _subhead(dpg, "Сдвиг")
+            with dpg.group(horizontal=True):
+                b_on = dpg.add_button(
+                    label="ВКЛ",
+                    callback=lambda: put("set_drag_mode", enabled=True),
+                    width=56,
+                )
+                _tip(
+                    dpg,
+                    b_on,
+                    "Сдвиг ВКЛ: пауза физики / freeze. "
+                    "Native: Ctrl+ПКМ. Embedded: тянуть по кадру.",
+                )
+                dpg.add_button(
+                    label="ВЫКЛ",
+                    callback=lambda: put("set_drag_mode", enabled=False),
+                    width=56,
+                )
+            with dpg.group(horizontal=True):
+                dpg.add_button(label="←", callback=lambda: put("nudge_prop", dx=-0.05), width=36)
+                dpg.add_button(label="→", callback=lambda: put("nudge_prop", dx=0.05), width=36)
+                dpg.add_button(label="↑", callback=lambda: put("nudge_prop", dy=0.05), width=36)
+                dpg.add_button(label="↓", callback=lambda: put("nudge_prop", dy=-0.05), width=36)
+                dpg.add_button(label="z+", callback=lambda: put("nudge_prop", dz=0.05), width=36)
+                dpg.add_button(label="z−", callback=lambda: put("nudge_prop", dz=-0.05), width=36)
+            b_sync = dpg.add_button(
+                label="Синхронизировать",
+                callback=lambda: put("nudge_prop", dx=0.0, dy=0.0, dz=0.0, apply=True),
+                width=140,
+            )
+            _tip(
+                dpg,
+                b_sync,
+                "1) Добавить → «В физику». "
+                "2) Сдвиг ВКЛ + стрелки / мышь. "
+                "Reload только для размера и добавления.",
+            )
+
+
+def _add_task_section(dpg: Any, put: Any) -> None:
+    with dpg.collapsing_header(label="Задача", default_open=False):
+        _subhead(dpg, "Тип")
+        with dpg.group(horizontal=True):
+            dpg.add_button(
+                label="нет",
+                callback=lambda: put("set_task", task="none"),
+                width=56,
+            )
+            dpg.add_button(
+                label="стойка",
+                callback=lambda: put("set_task", task="stand_balance"),
+                width=72,
+            )
+            dpg.add_button(
+                label="обход",
+                callback=lambda: put("set_task", task="avoid_obstacles"),
+                width=72,
+            )
+
+        _gap(dpg)
+        _subhead(dpg, "Цель обхода")
+        with dpg.group(horizontal=True):
+            dpg.add_text("x")
+            dpg.add_input_float(label="##goal_x", default_value=2.0, tag="goal_x", width=72)
+            dpg.add_text("y")
+            dpg.add_input_float(label="##goal_y", default_value=0.0, tag="goal_y", width=72)
+            dpg.add_button(
+                label="Задать",
+                callback=lambda: put(
+                    "set_goal",
+                    x=float(dpg.get_value("goal_x")),
+                    y=float(dpg.get_value("goal_y")),
+                ),
+                width=72,
+            )
+
+        _gap(dpg)
+        with dpg.collapsing_header(label="Политика", default_open=False) as pol_hdr:
+            dpg.set_item_indent(pol_hdr, 10)
+            with dpg.group(horizontal=True):
+                dpg.add_button(
+                    label="нули",
+                    callback=lambda: put("set_policy", policy="zeros"),
+                    width=52,
+                )
+                dpg.add_button(
+                    label="hold",
+                    callback=lambda: put("set_policy", policy="hold"),
+                    width=52,
+                )
+                dpg.add_button(
+                    label="stand",
+                    callback=lambda: put("set_policy", policy="stand"),
+                    width=56,
+                )
+                dpg.add_button(
+                    label="goto",
+                    callback=lambda: put("set_policy", policy="goto"),
+                    width=52,
+                )
+            with dpg.group(horizontal=True):
+                dpg.add_button(
+                    label="mlp",
+                    callback=lambda: put("set_policy", policy="mlp"),
+                    width=48,
+                )
+                dpg.add_button(
+                    label="ручная",
+                    callback=lambda: put("set_policy", policy="manual"),
+                    width=72,
+                )
+            with dpg.group(horizontal=True):
+                dpg.add_text("ckpt")
+                dpg.add_input_text(
+                    label="##ckpt_path",
+                    default_value="stand_balance_policy.npz",
+                    tag="ckpt_path",
+                    width=220,
+                )
+            with dpg.group(horizontal=True):
+                dpg.add_button(
+                    label="Загрузить",
+                    callback=lambda: put("load_checkpoint", path=dpg.get_value("ckpt_path")),
+                    width=96,
+                )
+                b_train = dpg.add_button(
+                    label="Обучить обход",
+                    callback=lambda: put(
+                        "train_avoid",
+                        out=dpg.get_value("ckpt_path") or "avoid_obstacles_policy.npz",
+                    ),
+                    width=120,
+                )
+                _tip(
+                    dpg,
+                    b_train,
+                    "Обучить → До → загрузить чекпоинт → После",
+                )
+            with dpg.group(horizontal=True):
+                dpg.add_button(
+                    label="До",
+                    callback=lambda: put("capture_before"),
+                    width=56,
+                )
+                dpg.add_button(
+                    label="После",
+                    callback=lambda: put("run_after"),
+                    width=64,
+                )
+
+        with dpg.collapsing_header(label="Суставы", default_open=False) as joints_hdr:
+            dpg.set_item_indent(joints_hdr, 10)
+            with dpg.group(horizontal=True):
+                for gname, label in (
+                    ("left_leg", "нога L"),
+                    ("right_leg", "нога R"),
+                    ("waist", "талия"),
+                    ("left_arm", "рука L"),
+                    ("right_arm", "рука R"),
+                ):
+                    dpg.add_button(
+                        label=label,
+                        callback=lambda s=gname: put("set_joint_group", group=s),
+                        width=64,
+                    )
+            for i in range(7):
+                with dpg.group(horizontal=True):
+                    dpg.add_text(f"j{i}")
+                    dpg.add_slider_float(
+                        label=f"##joint_slider_{i}",
+                        default_value=0.0,
+                        min_value=-1.0,
+                        max_value=1.0,
+                        tag=f"joint_slider_{i}",
+                        width=_SLIDER_W,
+                        callback=lambda sender, app_data, user_data=i: put(
+                            "set_joint_slider",
+                            slot=user_data,
+                            value=float(app_data),
+                        ),
+                    )
+            b_apply = dpg.add_button(
+                label="Применить цели",
+                callback=lambda: put("apply_manual"),
+                width=140,
+            )
+            _tip(dpg, b_apply, "Применить цели суставов (пауза / ручная политика)")
+
+        with dpg.collapsing_header(label="Эксперимент", default_open=False) as exp_hdr:
+            dpg.set_item_indent(exp_hdr, 10)
+            with dpg.group(horizontal=True):
+                dpg.add_text("seed")
+                dpg.add_input_int(label="##exp_seed", default_value=0, tag="exp_seed", width=80)
+            with dpg.group(horizontal=True):
+                dpg.add_text("папка")
+                dpg.add_input_text(
+                    label="##exp_dir",
+                    default_value="experiment_out",
+                    tag="exp_dir",
+                    width=_FIELD_W,
+                )
+            b_run = dpg.add_button(
+                label="Запустить",
+                callback=lambda: put(
+                    "run_experiment",
+                    out_dir=dpg.get_value("exp_dir"),
+                    seed=int(dpg.get_value("exp_seed")),
+                    checkpoint=dpg.get_value("ckpt_path"),
+                    steps_target=int(dpg.get_value("steps_target")),
+                ),
+                width=100,
+            )
+            _tip(
+                dpg,
+                b_run,
+                "Пишет config/metrics/summary, twin-отчёт, "
+                "trajectory_vs_goal.svg и episode.gif",
+            )
+            dpg.add_button(
+                label="Видео эпизода",
+                callback=lambda: put(
+                    "record_video",
+                    path=str(
+                        Path(dpg.get_value("exp_dir") or "experiment_out") / "episode.gif"
+                    ),
+                ),
+                width=120,
+            )
+
+
+def _add_camera_section(dpg: Any, put: Any) -> None:
+    with dpg.collapsing_header(label="Камера", default_open=True):
+        _subhead(dpg, "Вид")
+        with dpg.group(horizontal=True):
+            dpg.add_button(
+                label="По умолч.",
+                callback=lambda: put("set_camera", preset="default"),
+                width=80,
+            )
+            dpg.add_button(
+                label="Спереди",
+                callback=lambda: put("set_camera", preset="front"),
+                width=72,
+            )
+            dpg.add_button(
+                label="Сбоку",
+                callback=lambda: put("set_camera", preset="side"),
+                width=64,
+            )
+            dpg.add_button(
+                label="Сверху",
+                callback=lambda: put("set_camera", preset="top"),
+                width=72,
+            )
+
+        _gap(dpg)
+        _subhead(dpg, "Превью sim")
+        with dpg.group(horizontal=True):
+            b1 = dpg.add_button(
+                label="Вперёд",
+                callback=lambda: put("set_preview_camera", name="onboard_front"),
+                width=72,
+            )
+            _tip(dpg, b1, "Бортовая камера вперёд (рендер MuJoCo, не USB)")
+            dpg.add_button(
+                label="Вниз",
+                callback=lambda: put("set_preview_camera", name="onboard_down"),
+                width=64,
+            )
+            dpg.add_button(
+                label="Обзор",
+                callback=lambda: put("set_preview_camera", name="scene_overview"),
+                width=64,
+            )
+            dpg.add_button(
+                label="Free",
+                callback=lambda: put("set_preview_camera", name="free"),
+                width=56,
+            )
+        with dpg.group(horizontal=True):
+            dpg.add_button(
+                label="Обновить",
+                callback=lambda: put("refresh_preview"),
+                width=80,
+            )
+            dpg.add_button(
+                label="Пауза",
+                callback=lambda: put("set_preview_paused", paused=True),
+                width=64,
+            )
+            dpg.add_button(
+                label="ВКЛ",
+                callback=lambda: put("set_preview_paused", paused=False),
+                width=56,
+            )
+
+
+def _add_sensors_section(dpg: Any) -> None:
+    with dpg.collapsing_header(label="Сенсоры", default_open=False):
+        dpg.add_text("—", tag="sensors_text", wrap=_PANEL_W - 24)
+
+
+def _add_logs_section(dpg: Any, put: Any) -> None:
+    with dpg.collapsing_header(label="Логи", default_open=False):
+        _subhead(dpg, "Текст")
+        with dpg.group(horizontal=True):
+            dpg.add_text("файл")
+            dpg.add_input_text(
+                label="##log_file",
+                default_value="demo_ui_log.txt",
+                tag="log_file",
+                width=_FIELD_W,
+            )
+        with dpg.group(horizontal=True):
+            dpg.add_button(
+                label="Сохранить",
+                callback=lambda: put("save_log", path=dpg.get_value("log_file")),
+                width=88,
+            )
+            dpg.add_button(label="Копировать", callback=lambda: put("copy_log"), width=96)
+            b_exp = dpg.add_button(
+                label="Путь эксп.",
+                callback=lambda: put("show_experiment_path"),
+                width=88,
+            )
+            _tip(dpg, b_exp, "Показать experiment_dir в статусе")
+
+        _gap(dpg)
+        _subhead(dpg, "RunLog NPZ")
+        with dpg.group(horizontal=True):
+            dpg.add_text("путь")
+            dpg.add_input_text(
+                label="##log_path",
+                default_value="demo_run.npz",
+                tag="log_path",
+                width=_FIELD_W,
+            )
+        with dpg.group(horizontal=True):
+            dpg.add_button(
+                label="Сохранить",
+                callback=lambda: put("save", path=dpg.get_value("log_path")),
+                width=88,
+            )
+            dpg.add_button(
+                label="Replay",
+                callback=lambda: put("replay", path=dpg.get_value("log_path")),
+                width=72,
+            )
+            dpg.add_button(
+                label="Сравнить",
                 callback=lambda: put("compare", path=dpg.get_value("log_path")),
+                width=80,
             )
-    if embedded:
-        dpg.add_button(
-            label="Сравнить replay",
-            callback=lambda: put("compare", path=dpg.get_value("log_path")),
+
+        _gap(dpg)
+        with dpg.collapsing_header(label="Подробный статус", default_open=False):
+            dpg.add_text(_status_lines(_empty_status()), tag="status_text", wrap=_PANEL_W - 24)
+
+
+def _add_common_controls(dpg: Any, put: Any, *, embedded: bool = False) -> None:
+    """Общие секции панели: Симуляция / Задача / Камера / Сенсоры / Логи."""
+    empty = _empty_status()
+    dpg.add_text(_status_summary(empty), tag="status_summary", wrap=_PANEL_W - 16)
+    _gap(dpg)
+
+    _add_simulation_section(dpg, put)
+    _add_task_section(dpg, put)
+    _add_camera_section(dpg, put)
+    _add_sensors_section(dpg)
+    _add_logs_section(dpg, put)
+
+    if not embedded:
+        _gap(dpg)
+        hint = dpg.add_text("Горячие клавиши viewer", color=(140, 138, 134, 255))
+        _tip(
+            dpg,
+            hint,
+            "Пробел Старт/Пауза · R Перезапуск · S Сохранить · "
+            "L Replay · M Сравнить · . Шаг · C Непрерывно",
         )
 
-    dpg.add_separator()
-    dpg.add_text("Статус")
-    dpg.add_text(_status_lines(_empty_status()), tag="status_text")
+
+def _refresh_status_widgets(dpg: Any, st: DemoStatus | None, text: str, sensors: str) -> None:
+    if st is not None and dpg.does_item_exist("status_summary"):
+        dpg.set_value("status_summary", _status_summary(st))
+    if dpg.does_item_exist("status_text"):
+        dpg.set_value("status_text", text)
+    if dpg.does_item_exist("sensors_text"):
+        dpg.set_value("sensors_text", sensors)
 
 
 def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
@@ -491,10 +746,11 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
     import dearpygui.dearpygui as dpg
 
     prev_w, prev_h = 320, 240
-    latest = {
+    latest: dict[str, Any] = {
         "text": "ожидание viewer…",
         "group": "left_leg",
         "sensors": "сенсоры: ожидание…",
+        "status": None,
     }
     texture_data = np.zeros((prev_h, prev_w, 4), dtype=np.float32)
 
@@ -509,6 +765,7 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
                     latest["text"] = _status_lines(st)
                     latest["group"] = st.joint_group
                     latest["sensors"] = st.sensors_text or latest["sensors"]
+                    latest["status"] = st
                 elif isinstance(st, dict):
                     if "text" in st:
                         latest["text"] = str(st["text"])
@@ -525,13 +782,16 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
                                     dpg.set_value("preview_tex", texture_data)
         except Exception:
             pass
-        if dpg.does_item_exist("status_text"):
-            dpg.set_value("status_text", latest["text"])
-        if dpg.does_item_exist("sensors_text"):
-            dpg.set_value("sensors_text", latest["sensors"])
+        _refresh_status_widgets(
+            dpg,
+            latest["status"],
+            latest["text"],
+            latest["sensors"],
+        )
 
     dpg.create_context()
     _bind_cyrillic_font(dpg)
+    _apply_panel_theme(dpg)
     with dpg.texture_registry():
         dpg.add_raw_texture(
             prev_w,
@@ -540,21 +800,13 @@ def run_companion_panel(cmd_q: Queue, status_q: Queue) -> None:
             format=dpg.mvFormat_Float_rgba,
             tag="preview_tex",
         )
-    dpg.create_viewport(title="Управление демо G1", width=480, height=980)
-    with dpg.window(label="G1 29 DOF", tag="root", width=460, height=960):
-        with dpg.child_window(width=440, height=940):
-            dpg.add_text("Превью sim-камеры")
+    dpg.create_viewport(title="Управление демо G1", width=460, height=980)
+    with dpg.window(label="G1 29 DOF", tag="root", width=440, height=960):
+        with dpg.child_window(width=420, height=940, border=False):
+            dpg.add_text("Демо G1", color=(196, 168, 112, 255))
             dpg.add_image("preview_tex")
-            dpg.add_separator()
+            _gap(dpg)
             _add_common_controls(dpg, put, embedded=False)
-            dpg.add_separator()
-            dpg.add_text("Данные сенсоров")
-            dpg.add_text("сенсоры: ожидание…", tag="sensors_text", wrap=420)
-            dpg.add_separator()
-            dpg.add_text(
-                "Клавиши viewer: Пробел Старт/Пауза | R Перезапуск | S Сохранить | "
-                "L Replay | M Сравнить | . Шаг | C Непрерывно"
-            )
 
     dpg.setup_dearpygui()
     dpg.show_viewport()
@@ -626,10 +878,7 @@ def run_embedded_app(
 
     def refresh_labels() -> None:
         st = ctrl.status()
-        if dpg.does_item_exist("status_text"):
-            dpg.set_value("status_text", _status_lines(st))
-        if dpg.does_item_exist("sensors_text"):
-            dpg.set_value("sensors_text", st.sensors_text or "—")
+        _refresh_status_widgets(dpg, st, _status_lines(st), st.sensors_text or "—")
 
     def dispatch(cmd: str, **payload: Any) -> None:
         nonlocal renderer
@@ -771,6 +1020,7 @@ def run_embedded_app(
 
     dpg.create_context()
     _bind_cyrillic_font(dpg)
+    _apply_panel_theme(dpg)
     with dpg.texture_registry():
         dpg.add_raw_texture(
             img_w,
@@ -841,19 +1091,21 @@ def run_embedded_app(
             refresh_labels()
             sync_texture()
 
-    dpg.create_viewport(title="Визуальное демо G1", width=img_w + 420, height=max(img_h + 40, 980))
+    side_h = max(img_h, 920)
+    dpg.create_viewport(
+        title="Визуальное демо G1",
+        width=img_w + 440,
+        height=max(img_h + 40, 980),
+    )
     with dpg.window(label="Визуальное демо G1", tag="root"):
         with dpg.group(horizontal=True):
             with dpg.group():
                 dpg.add_image("scene_tex", tag="scene_image")
-                dpg.add_text("Превью sim-камеры (бортовая / обзор)")
+                dpg.add_text("Превью sim", color=(168, 164, 156, 255))
                 dpg.add_image("preview_tex", tag="preview_image")
-            with dpg.child_window(width=400, height=max(img_h, 920)):
-                dpg.add_text("Демо G1 29 DOF")
+            with dpg.child_window(width=_PANEL_W + 16, height=side_h, border=False):
+                dpg.add_text("Демо G1", color=(196, 168, 112, 255))
                 _add_common_controls(dpg, dispatch, embedded=True)
-                dpg.add_separator()
-                dpg.add_text("Данные сенсоров")
-                dpg.add_text("—", tag="sensors_text", wrap=380)
 
     with dpg.handler_registry():
         dpg.add_mouse_click_handler(callback=lambda: on_scene_mouse_down())
