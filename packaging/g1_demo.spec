@@ -31,6 +31,18 @@ hiddenimports: list = []
 # G1 MJCF + STL meshes (package-data).
 datas += collect_data_files("g1_assets")
 
+# Unitree ONNX policies (walk/stand/jump) — without these UI falls back incorrectly.
+datas += collect_data_files("g1_demo")
+
+# onnxruntime for Unitree locomotion (walk / avoid / jump).
+try:
+    ort_datas, ort_bins, ort_hidden = collect_all("onnxruntime")
+    datas += ort_datas
+    binaries += ort_bins
+    hiddenimports += ort_hidden
+except Exception:
+    pass
+
 # MuJoCo: native libs, plugins, GL backends. Skip docs/testdata/studio bloat.
 def _mujoco_keep(name: str) -> bool:
     return not name.startswith(
@@ -86,6 +98,8 @@ hiddenimports += [
     "g1_demo.panel",
     "g1_demo.snapshot",
     "g1_demo.viewer",
+    "g1_demo.unitree_locomotion",
+    "g1_demo.stand_assist",
     "g1_device",
     "g1_sim",
     "g1_sim.sim",
@@ -103,6 +117,7 @@ hiddenimports += [
     "mujoco.glfw",
     "mujoco.cgl",
     "dearpygui.dearpygui",
+    "onnxruntime",
 ]
 
 # Windows: keep a console so colleagues see startup errors / help text.

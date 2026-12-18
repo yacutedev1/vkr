@@ -390,7 +390,7 @@ def _add_simulation_section(dpg: Any, put: Any) -> None:
 
 
 def _add_task_section(dpg: Any, put: Any) -> None:
-    with dpg.collapsing_header(label="Задача", default_open=False):
+    with dpg.collapsing_header(label="Задача", default_open=True):
         _subhead(dpg, "Тип")
         with dpg.group(horizontal=True):
             dpg.add_button(
@@ -403,10 +403,16 @@ def _add_task_section(dpg: Any, put: Any) -> None:
                 callback=lambda: put("set_task", task="stand_balance"),
                 width=72,
             )
-            dpg.add_button(
+            b_avoid = dpg.add_button(
                 label="обход",
                 callback=lambda: put("set_task", task="avoid_obstacles"),
                 width=72,
+            )
+            _tip(
+                dpg,
+                b_avoid,
+                "Включает Unitree walk ONNX (политика=goto) к цели. "
+                "Без onnxruntime — явная ошибка, не zeros.",
             )
 
         _gap(dpg)
@@ -427,7 +433,7 @@ def _add_task_section(dpg: Any, put: Any) -> None:
             )
 
         _gap(dpg)
-        with dpg.collapsing_header(label="Политика", default_open=False) as pol_hdr:
+        with dpg.collapsing_header(label="Политика", default_open=True) as pol_hdr:
             dpg.set_item_indent(pol_hdr, 10)
             with dpg.group(horizontal=True):
                 dpg.add_button(
@@ -887,139 +893,146 @@ def run_embedded_app(
 
     def dispatch(cmd: str, **payload: Any) -> None:
         nonlocal renderer
-        if cmd == "load":
-            ctrl.load()
-            assert ctrl.model is not None
-            renderer = mujoco.Renderer(ctrl.model, height=img_h, width=img_w)
-        elif cmd in ("restart", "reset"):
-            ctrl.restart()
-        elif cmd == "start":
-            ctrl.start()
-        elif cmd == "pause":
-            ctrl.pause()
-        elif cmd == "step_once":
-            ctrl.step_once()
-        elif cmd == "set_mode":
-            ctrl.set_mode(payload.get("mode", ctrl.mode), steps_target=payload.get("steps_target"))
-        elif cmd == "set_policy":
-            ctrl.set_policy(payload.get("policy", ctrl.policy))
-        elif cmd == "set_task":
-            ctrl.set_task(payload.get("task", ctrl.task_name))
-        elif cmd == "set_goal":
-            ctrl.set_goal(float(payload.get("x", 2.0)), float(payload.get("y", 0.0)))
-        elif cmd == "nudge_prop":
-            ctrl.nudge_prop(
-                float(payload.get("dx", 0.0)),
-                float(payload.get("dy", 0.0)),
-                float(payload.get("dz", 0.0)),
-                apply=bool(payload.get("apply", False)),
-            )
-            if payload.get("apply"):
+        try:
+            if cmd == "load":
+                ctrl.load()
                 assert ctrl.model is not None
                 renderer = mujoco.Renderer(ctrl.model, height=img_h, width=img_w)
-        elif cmd == "set_drag_mode":
-            ctrl.set_drag_mode(bool(payload.get("enabled", False)))
-        elif cmd == "place_prop_xy":
-            ctrl.place_prop_xy(
-                float(payload.get("x", 0.0)),
-                float(payload.get("y", 0.0)),
-                apply=bool(payload.get("apply", False)),
-            )
-            if payload.get("apply"):
+            elif cmd in ("restart", "reset"):
+                ctrl.restart()
+            elif cmd == "start":
+                ctrl.start()
+            elif cmd == "pause":
+                ctrl.pause()
+            elif cmd == "step_once":
+                ctrl.step_once()
+            elif cmd == "set_mode":
+                ctrl.set_mode(
+                    payload.get("mode", ctrl.mode),
+                    steps_target=payload.get("steps_target"),
+                )
+            elif cmd == "set_policy":
+                ctrl.set_policy(payload.get("policy", ctrl.policy))
+            elif cmd == "set_task":
+                ctrl.set_task(payload.get("task", ctrl.task_name))
+            elif cmd == "set_goal":
+                ctrl.set_goal(float(payload.get("x", 2.0)), float(payload.get("y", 0.0)))
+            elif cmd == "nudge_prop":
+                ctrl.nudge_prop(
+                    float(payload.get("dx", 0.0)),
+                    float(payload.get("dy", 0.0)),
+                    float(payload.get("dz", 0.0)),
+                    apply=bool(payload.get("apply", False)),
+                )
+                if payload.get("apply"):
+                    assert ctrl.model is not None
+                    renderer = mujoco.Renderer(ctrl.model, height=img_h, width=img_w)
+            elif cmd == "set_drag_mode":
+                ctrl.set_drag_mode(bool(payload.get("enabled", False)))
+            elif cmd == "place_prop_xy":
+                ctrl.place_prop_xy(
+                    float(payload.get("x", 0.0)),
+                    float(payload.get("y", 0.0)),
+                    apply=bool(payload.get("apply", False)),
+                )
+                if payload.get("apply"):
+                    assert ctrl.model is not None
+                    renderer = mujoco.Renderer(ctrl.model, height=img_h, width=img_w)
+            elif cmd == "save_log":
+                ctrl.save_log(payload.get("path"))
+            elif cmd == "copy_log":
+                ctrl.copy_log()
+            elif cmd == "show_experiment_path":
+                path = ctrl.last_experiment_dir or "(ещё не запускали)"
+                ctrl.message = f"experiment_dir={path}"
+                ctrl._push_log(ctrl.message)
+            elif cmd == "load_checkpoint":
+                path = payload.get("path")
+                if path:
+                    ctrl.load_checkpoint(path)
+            elif cmd == "save":
+                path = payload.get("path")
+                if path:
+                    ctrl.log_path = Path(path)
+                ctrl.save_runlog()
+            elif cmd == "replay":
+                ctrl.replay_file(payload.get("path"), apply_now=False)
+            elif cmd == "compare":
+                ctrl.compare_replay(payload.get("path"))
+            elif cmd == "set_sim_speed":
+                ctrl.set_sim_speed(float(payload.get("speed", 1.0)))
+            elif cmd == "set_camera":
+                preset = payload.get("preset", "default")
+                ctrl.set_camera_preset(preset)
+                apply_camera_preset(cam, preset)
+            elif cmd == "set_preview_camera":
+                ctrl.set_preview_camera(str(payload.get("name", "onboard_front")))
+            elif cmd == "set_preview_paused":
+                ctrl.set_preview_paused(bool(payload.get("paused", False)))
+            elif cmd == "refresh_preview":
+                ctrl.refresh_camera_preview()
+            elif cmd == "set_joint_group":
+                ctrl.set_joint_group(str(payload.get("group", "left_leg")))
+            elif cmd == "set_joint_slider":
+                slot = int(payload.get("slot", 0))
+                start, end = JOINT_GROUPS[ctrl.joint_group]
+                idx = start + slot
+                if idx < end:
+                    ctrl.set_joint_target(idx, float(payload.get("value", 0.0)))
+            elif cmd == "apply_manual":
+                ctrl.apply_manual_targets()
+            elif cmd == "capture_before":
+                ctrl.capture_before_eval()
+            elif cmd == "run_after":
+                ctrl.run_after_policy_eval()
+            elif cmd == "train_avoid":
+                ctrl.train_avoid_checkpoint(
+                    out=payload.get("out", "avoid_obstacles_policy.npz"),
+                    steps=int(payload.get("steps", 400)),
+                )
+            elif cmd == "record_video":
+                ctrl.record_episode_video(
+                    payload.get("path", "episode.gif"),
+                    max_steps=int(payload.get("max_steps", 200)),
+                )
+            elif cmd == "run_experiment":
+                ctrl.set_seed(int(payload.get("seed", 0)))
+                if payload.get("steps_target") is not None:
+                    ctrl.set_mode("steps", steps_target=int(payload["steps_target"]))
+                ckpt = payload.get("checkpoint")
+                ctrl.run_experiment(
+                    out_dir=payload.get("out_dir", "experiment_out"),
+                    checkpoint=ckpt if ckpt else None,
+                )
+            elif cmd == "add_prop":
+                ctrl.add_prop(payload.get("prop_type", "box"))
+            elif cmd == "remove_prop":
+                ctrl.remove_selected_prop()
+            elif cmd == "select_prop":
+                ctrl.select_prop(str(payload.get("prop_id", "")))
+            elif cmd == "update_prop":
+                ctrl.update_selected_prop(
+                    x=payload.get("x"),
+                    y=payload.get("y"),
+                    z=payload.get("z"),
+                    sx=payload.get("sx"),
+                    sy=payload.get("sy"),
+                    sz=payload.get("sz"),
+                    yaw_deg=payload.get("yaw_deg"),
+                )
+            elif cmd == "apply_props":
+                ctrl.apply_props()
                 assert ctrl.model is not None
                 renderer = mujoco.Renderer(ctrl.model, height=img_h, width=img_w)
-        elif cmd == "save_log":
-            ctrl.save_log(payload.get("path"))
-        elif cmd == "copy_log":
-            ctrl.copy_log()
-        elif cmd == "show_experiment_path":
-            path = ctrl.last_experiment_dir or "(ещё не запускали)"
-            ctrl.message = f"experiment_dir={path}"
+            elif cmd == "save_props":
+                ctrl.save_props(payload.get("path"))
+            elif cmd == "load_props":
+                ctrl.load_props(payload.get("path"))
+                assert ctrl.model is not None
+                renderer = mujoco.Renderer(ctrl.model, height=img_h, width=img_w)
+        except Exception as exc:  # noqa: BLE001 — show in status, don't crash UI
+            ctrl.message = f"ошибка команды: {exc}"
             ctrl._push_log(ctrl.message)
-        elif cmd == "load_checkpoint":
-            path = payload.get("path")
-            if path:
-                ctrl.load_checkpoint(path)
-        elif cmd == "save":
-            path = payload.get("path")
-            if path:
-                ctrl.log_path = Path(path)
-            ctrl.save_runlog()
-        elif cmd == "replay":
-            ctrl.replay_file(payload.get("path"), apply_now=False)
-        elif cmd == "compare":
-            ctrl.compare_replay(payload.get("path"))
-        elif cmd == "set_sim_speed":
-            ctrl.set_sim_speed(float(payload.get("speed", 1.0)))
-        elif cmd == "set_camera":
-            preset = payload.get("preset", "default")
-            ctrl.set_camera_preset(preset)
-            apply_camera_preset(cam, preset)
-        elif cmd == "set_preview_camera":
-            ctrl.set_preview_camera(str(payload.get("name", "onboard_front")))
-        elif cmd == "set_preview_paused":
-            ctrl.set_preview_paused(bool(payload.get("paused", False)))
-        elif cmd == "refresh_preview":
-            ctrl.refresh_camera_preview()
-        elif cmd == "set_joint_group":
-            ctrl.set_joint_group(str(payload.get("group", "left_leg")))
-        elif cmd == "set_joint_slider":
-            slot = int(payload.get("slot", 0))
-            start, end = JOINT_GROUPS[ctrl.joint_group]
-            idx = start + slot
-            if idx < end:
-                ctrl.set_joint_target(idx, float(payload.get("value", 0.0)))
-        elif cmd == "apply_manual":
-            ctrl.apply_manual_targets()
-        elif cmd == "capture_before":
-            ctrl.capture_before_eval()
-        elif cmd == "run_after":
-            ctrl.run_after_policy_eval()
-        elif cmd == "train_avoid":
-            ctrl.train_avoid_checkpoint(
-                out=payload.get("out", "avoid_obstacles_policy.npz"),
-                steps=int(payload.get("steps", 400)),
-            )
-        elif cmd == "record_video":
-            ctrl.record_episode_video(
-                payload.get("path", "episode.gif"),
-                max_steps=int(payload.get("max_steps", 200)),
-            )
-        elif cmd == "run_experiment":
-            ctrl.set_seed(int(payload.get("seed", 0)))
-            if payload.get("steps_target") is not None:
-                ctrl.set_mode("steps", steps_target=int(payload["steps_target"]))
-            ckpt = payload.get("checkpoint")
-            ctrl.run_experiment(
-                out_dir=payload.get("out_dir", "experiment_out"),
-                checkpoint=ckpt if ckpt else None,
-            )
-        elif cmd == "add_prop":
-            ctrl.add_prop(payload.get("prop_type", "box"))
-        elif cmd == "remove_prop":
-            ctrl.remove_selected_prop()
-        elif cmd == "select_prop":
-            ctrl.select_prop(str(payload.get("prop_id", "")))
-        elif cmd == "update_prop":
-            ctrl.update_selected_prop(
-                x=payload.get("x"),
-                y=payload.get("y"),
-                z=payload.get("z"),
-                sx=payload.get("sx"),
-                sy=payload.get("sy"),
-                sz=payload.get("sz"),
-                yaw_deg=payload.get("yaw_deg"),
-            )
-        elif cmd == "apply_props":
-            ctrl.apply_props()
-            assert ctrl.model is not None
-            renderer = mujoco.Renderer(ctrl.model, height=img_h, width=img_w)
-        elif cmd == "save_props":
-            ctrl.save_props(payload.get("path"))
-        elif cmd == "load_props":
-            ctrl.load_props(payload.get("path"))
-            assert ctrl.model is not None
-            renderer = mujoco.Renderer(ctrl.model, height=img_h, width=img_w)
         refresh_labels()
         sync_texture()
 

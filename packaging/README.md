@@ -30,8 +30,9 @@ Optional: `-Clean` recreates `.venv-build`; `-SkipInstall` reuses an already-pre
 What the script does:
 
 1. Creates `.venv-build`
-2. `pip install ".[demo]" pyinstaller` (non-editable, so package data is in site-packages)
-3. Runs `PyInstaller packaging\g1_demo.spec`
+2. `pip install ".[demo]" pyinstaller` (non-editable, so package data is in site-packages).
+   `demo` extras pull `onnxruntime` — required for Unitree walk/jump in the frozen UI.
+3. Runs `PyInstaller packaging\g1_demo.spec` (bundles `g1_demo/policies/**` + onnxruntime)
 4. Writes `dist\Launch_G1_Demo.bat`
 
 Outputs:
