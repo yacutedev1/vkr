@@ -95,8 +95,13 @@ def test_sim_speed_camera_and_manual_joints():
     ctrl.set_joint_target(12, 0.15)
     st = ctrl.apply_manual_targets()
     assert st.policy == "manual"
+    assert st.running
     assert ctrl.data is not None
-    assert abs(float(ctrl.data.ctrl[12]) - 0.15) < 1e-9
+    # Цели — qpos; ctrl = torque PD, не сырое 0.15.
+    assert abs(float(ctrl.joint_targets[12]) - 0.15) < 1e-9
+    assert abs(float(ctrl.data.ctrl[12]) - 0.15) > 1e-3 or abs(
+        float(ctrl.stand_assist.q_des[12]) - 0.15  # type: ignore[union-attr]
+    ) < 1e-9
 
 
 def test_controller_replay_from_saved(tmp_path: Path):
