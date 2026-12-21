@@ -34,7 +34,11 @@ jobs:
       - name: OS packages (headless MuJoCo)
         run: |
           sudo apt-get update
-          sudo apt-get install -y libosmesa6-dev libgl1-mesa-glx libegl1-mesa libglib2.0-0
+          # libgl1-mesa-glx removed on Ubuntu 24.04+; use libgl1 + libglx-mesa0 instead.
+          sudo apt-get install -y \
+            libosmesa6 libosmesa6-dev \
+            libgl1 libglx-mesa0 \
+            libegl1-mesa libglib2.0-0
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
