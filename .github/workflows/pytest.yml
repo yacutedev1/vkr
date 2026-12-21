@@ -33,19 +33,25 @@ jobs:
       - uses: actions/checkout@v4
       - name: OS packages (headless MuJoCo)
         run: |
+          set -euxo pipefail
           sudo apt-get update
-          # libgl1-mesa-glx removed on Ubuntu 24.04+; use libgl1 + libglx-mesa0 instead.
+          # Noble (24.04): libgl1-mesa-glx and libegl1-mesa are gone — use replacements below.
           sudo apt-get install -y \
             libosmesa6 libosmesa6-dev \
             libgl1 libglx-mesa0 \
-            libegl1-mesa libglib2.0-0
+            libegl1 libglib2.0-0
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
         run: |
+          set -euxo pipefail
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,ppo]"
+      - name: MuJoCo import smoke
+        run: |
+          set -euxo pipefail
+          python -c "import mujoco; print('mujoco', mujoco.__version__)"
       - name: Pytest
         run: |
           python -m pytest tests/ -q -m "not slow" \
