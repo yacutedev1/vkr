@@ -1,4 +1,6 @@
-# Standalone Windows build (`g1_demo`)
+# Standalone Windows builds (`g1_demo`, `ant_train`)
+
+## `g1_demo`
 
 PyInstaller **onedir** bundle: one folder with `g1_demo.exe`, MuJoCo native libs, and G1 MJCF/meshes. End users do **not** need Python.
 
@@ -75,3 +77,55 @@ Do not ship only `g1_demo.exe` without `_internal`.
 ## Linux/mac note
 
 The same spec can produce a native binary for smoke-testing packaging (e.g. `--mode snapshot`). That artifact is **not** a Windows `.exe` and cannot be handed to Windows users.
+
+---
+
+## `ant_train` (Ant PPO + MuJoCo viewer)
+
+PyInstaller **onedir** with **CPU PyTorch**, `ant_assets/ant.xml`, MuJoCo. No Dear PyGui / ONNX / G1 assets.
+
+### Build
+
+```bat
+scripts\build_ant_windows_exe.bat
+```
+
+or:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_ant_windows_exe.ps1
+```
+
+Uses `.venv-build-ant`, installs `torch` (CPU wheel) + `".[ppo]"` + PyInstaller.
+
+Outputs:
+
+```
+dist\
+  Launch_Ant_Train.bat
+  ant_train\
+    ant_train.exe
+    _internal\
+```
+
+Examples (after unpack):
+
+```bat
+ant_train.exe --timesteps 80000 --envs 4 --view live --view-every 5
+ant_train.exe --watch ant_train_out\ant_ppo.pt
+```
+
+Headless smoke:
+
+```bat
+ant_train.exe --timesteps 512 --envs 1 --steps-per-rollout 32 --out ant_smoke_out
+```
+
+### CI
+
+Same workflow [`.github/workflows/build-windows-exe.yml`](../.github/workflows/build-windows-exe.yml), job **`ant_train`**, artifact `ant_train_windows_onedir-py3.11` / `…-py3.12`.
+
+| File | Role |
+|---|---|
+| `ant_train_entry.py` | Entry (`freeze_support` for vector env workers) |
+| `ant_train.spec` | Analysis/COLLECT: ant_assets + mujoco + torch |

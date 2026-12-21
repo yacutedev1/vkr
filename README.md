@@ -113,8 +113,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build_windows_exe.ps1
 Workflow `.github/workflows/build-windows-exe.yml` собирает Windows onedir на `windows-latest` (Python 3.11 и 3.12) при push в `main` / PR (пути `src/**`, `packaging/**`, `scripts/**`, `pyproject.toml`, сам workflow) и по кнопке **Run workflow** (`workflow_dispatch`).
 
 1. Откройте **Actions** → workflow **Build Windows exe** → нужный run.
-2. Внизу страницы run — **Artifacts**: `g1_demo_windows_onedir-py3.11` или `…-py3.12` (внутри файл `g1_demo_windows_onedir.zip`).
-3. Скачайте, распакуйте zip, запустите `g1_demo\g1_demo.exe` или `Launch_G1_Demo.bat`.
+2. Внизу страницы run — **Artifacts**: `g1_demo_windows_onedir-py3.11` / `…-py3.12`, `ant_train_windows_onedir-py3.11` / `…-py3.12`.
+3. Скачайте, распакуйте zip, запустите `g1_demo\g1_demo.exe`, `Launch_G1_Demo.bat`, или `ant_train\ant_train.exe` / `Launch_Ant_Train.bat`.
 
 Артефакты хранятся ограниченное время (сейчас 30 дней); для постоянной раздачи лучше Release или ручная передача zip.
 
@@ -232,6 +232,16 @@ python -m ant_train --view live,best --view-every 8
 # только посмотреть сохранённую политику
 python -m ant_train --watch ant_train_out/ant_ppo.pt
 ```
+
+#### Windows exe (без Python)
+
+Сборка onedir с PyTorch (CPU) + MuJoCo — бандл больше, чем у G1 demo (~сотни MB):
+
+```bat
+scripts\build_ant_windows_exe.bat
+```
+
+Результат: `dist\ant_train\ant_train.exe`, `dist\Launch_Ant_Train.bat`. Те же аргументы, что у `python -m ant_train` (обучение, `--view live`, `--watch checkpoint.pt`). Распакуйте zip перед запуском. Spec: `packaging/ant_train.spec`, детали — `packaging/README.md`.
 
 Чем проект отличается от «голого» MuJoCo и Gymnasium: `docs/uniqueness.md`.
 
