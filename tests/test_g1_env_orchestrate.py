@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from g1_env import G1Env, ScenarioConfig, run_benchmark
 from g1_env.collect import collect_episode
@@ -41,12 +42,14 @@ def test_run_meta_roundtrip(tmp_path: Path):
     assert loaded.contract_version == CONTRACT_VERSION
 
 
+@pytest.mark.subproc
 def test_benchmark_fast():
     results = run_benchmark(total_steps=12, n_envs_list=(2,))
     assert len(results) >= 2
     assert results[0].steps_per_second > 0
 
 
+@pytest.mark.subproc
 def test_orchestrate_benchmark_job(tmp_path: Path):
     out = tmp_path / "bench_out"
     manifest = JobManifest(
@@ -62,6 +65,7 @@ def test_orchestrate_benchmark_job(tmp_path: Path):
     assert (out / "job_result.json").is_file()
 
 
+@pytest.mark.subproc
 def test_distributed_train_smoke(tmp_path: Path):
     ckpt = tmp_path / "dist.npz"
     result = train_distributed(
