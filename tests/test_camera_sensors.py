@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from g1_demo import DemoController
 from g1_demo.props import compose_scene_xml, PropLayout
@@ -17,6 +18,7 @@ def test_compose_injects_sim_cameras():
     assert "onboard_down" in xml
 
 
+@pytest.mark.render
 def test_load_has_cameras_and_preview():
     ctrl = DemoController()
     ctrl.load()

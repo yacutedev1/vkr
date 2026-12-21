@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from g1_demo import DemoController, render_snapshot
 from g1_twin import load_run, trajectories_close
@@ -130,6 +131,7 @@ def test_controller_replay_from_saved(tmp_path: Path):
     assert trajectories_close(recorded, ctrl3.build_runlog())
 
 
+@pytest.mark.render
 def test_render_snapshot_writes_png(tmp_path: Path):
     out = tmp_path / "g1.png"
     path = render_snapshot(out, width=320, height=240, steps=2)

@@ -59,4 +59,5 @@ testpaths = ["tests"]
 markers = [
     "slow: long integration (roadmap_smoke job)",
     "subproc: subprocess vector env (skipped on GitHub Actions)",
+    "render: MuJoCo offscreen Renderer (skipped on GitHub Actions)",
 ]

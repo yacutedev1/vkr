@@ -1,6 +1,9 @@
 """Воспроизводимый эксперимент и сравнение до/после политики."""
 
+import os
 from pathlib import Path
+
+import pytest
 
 from g1_demo import DemoController, run_experiment
 
@@ -31,8 +34,10 @@ def test_run_experiment_writes_artifacts(tmp_path: Path):
     assert "status=" in text
 
 
+@pytest.mark.render
 def test_run_experiment_avoid_plot_and_video(tmp_path: Path):
     out = tmp_path / "exp_avoid"
+    record_video = os.environ.get("GITHUB_ACTIONS") != "true"
     result = run_experiment(
         out_dir=out,
         seed=1,
@@ -40,11 +45,12 @@ def test_run_experiment_avoid_plot_and_video(tmp_path: Path):
         task="avoid_obstacles",
         goal_xy=(2.0, 0.0),
         with_default_box=True,
-        record_video=True,
+        record_video=record_video,
     )
     assert (out / "trajectory_vs_goal.svg").is_file()
     assert result.plot_path is not None
-    assert result.video_path is not None and Path(result.video_path).is_file()
+    if record_video:
+        assert result.video_path is not None and Path(result.video_path).is_file()
     assert result.config.goal_x == 2.0
     assert result.config.props_count >= 1
     svg = (out / "trajectory_vs_goal.svg").read_text(encoding="utf-8")

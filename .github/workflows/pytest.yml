@@ -47,6 +47,7 @@ jobs:
         run: |
           set -euxo pipefail
           python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -e ".[dev,ppo]"
       - name: MuJoCo import smoke
         run: |
@@ -54,7 +55,8 @@ jobs:
           python -c "import mujoco; print('mujoco', mujoco.__version__)"
       - name: Pytest
         run: |
-          python -m pytest tests/ -q -m "not slow" \
+          set -euxo pipefail
+          python -m pytest tests/ -q -m "not slow" --tb=short \
             --ignore=tests/test_avoid_drag_fix.py \
             --ignore=tests/test_avoid_obstacles.py \
             --ignore=tests/test_props.py
