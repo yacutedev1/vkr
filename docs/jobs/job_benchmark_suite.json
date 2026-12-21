@@ -1,0 +1,12 @@
+{
+  "kind": "g1_orchestrate_job_v1",
+  "mode": "benchmark",
+  "num_workers": 4,
+  "out_dir": "thesis_out/from_orchestrate",
+  "benchmark_steps": 100,
+  "benchmark_envs": [2, 4],
+  "task": "stand_balance",
+  "seed": 0,
+  "with_box": true,
+  "notes": "Пример benchmark job; для avoid_obstacles смените task на avoid_obstacles."
+}

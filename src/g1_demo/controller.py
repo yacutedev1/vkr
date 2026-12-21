@@ -769,7 +769,12 @@ class DemoController:
             self._push_log(self.message)
             return self.status()
         try:
-            policy, _meta = MlpPolicy.load(src)
+            if src.suffix.lower() == ".pt":
+                from g1_train.ppo_policy import G1PpoPolicy
+
+                policy, _meta = G1PpoPolicy.load(src)
+            else:
+                policy, _meta = MlpPolicy.load(src)
         except Exception as exc:  # noqa: BLE001 — UI toast
             self.message = f"чекпоинт не загружен ({src.name}): {exc}"
             self._push_log(self.message)

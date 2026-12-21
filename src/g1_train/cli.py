@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from .policy import MlpPolicy
+from .distributed import train_distributed
 from .reinforce import (
     TrainConfig,
     eval_avoid_obstacles,
@@ -120,6 +121,18 @@ def build_parser() -> argparse.ArgumentParser:
         dest="goal_y",
         help="цель Y для avoid_obstacles",
     )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=0,
+        help="если >1: distributed train на одном ПК (N subprocess workers)",
+    )
+    parser.add_argument(
+        "--ppo",
+        action="store_true",
+        help="G1 PPO (PyTorch) вместо REINFORCE; нужен pip install -e '.[ppo]'",
+    )
+    parser.add_argument("--ppo-envs", type=int, default=4, dest="ppo_envs")
     return parser
 
 
@@ -163,7 +176,43 @@ def main(argv: list[str] | None = None) -> int:
         action_scale=args.action_scale,
         seed=args.seed,
     )
-    if args.task == "avoid_obstacles":
+    if args.ppo:
+        try:
+            import torch  # noqa: F401
+        except ImportError:
+            print("install torch: pip install -e '.[ppo]'", file=sys.stderr)
+            return 2
+        from g1_train.ppo_g1 import G1PPOConfig, train_g1_ppo
+
+        out = args.out if args.out != Path("stand_balance_policy.npz") else Path("g1_ppo.pt")
+        if args.task == "avoid_obstacles" and out == Path("stand_balance_policy.npz"):
+            out = Path("g1_ppo_avoid.pt")
+        result_path = train_g1_ppo(
+            G1PPOConfig(
+                total_timesteps=args.steps,
+                n_envs=args.ppo_envs,
+                seed=args.seed,
+                task=args.task,
+                max_episode_steps=args.max_episode_steps,
+                checkpoint=out if out.suffix == ".pt" else out.with_suffix(".pt"),
+                log_dir=out.parent if out.parent != Path(".") else Path("g1_train_out"),
+            ),
+        )
+        print(f"saved={result_path}")
+        return 0
+
+    if args.workers > 1:
+        out = args.out
+        if args.task == "avoid_obstacles" and out == Path("stand_balance_policy.npz"):
+            out = Path("avoid_obstacles_policy.npz")
+        result = train_distributed(
+            cfg,
+            num_workers=args.workers,
+            task=args.task,
+            goal_xy=goal_xy,
+            checkpoint_path=out,
+        )
+    elif args.task == "avoid_obstacles":
         out = args.out
         if out == Path("stand_balance_policy.npz"):
             out = Path("avoid_obstacles_policy.npz")

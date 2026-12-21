@@ -1,0 +1,18 @@
+{
+  "kind": "g1_orchestrate_job_v1",
+  "mode": "train_distributed",
+  "num_workers": 4,
+  "out_dir": "orchestrate_out_avoid",
+  "train_total_steps": 240,
+  "train_max_episode_steps": 50,
+  "train_task": "avoid_obstacles",
+  "train_seed": 42,
+  "train_hidden": 32,
+  "checkpoint_out": "avoid_obstacles_dr_policy.npz",
+  "task": "avoid_obstacles",
+  "seed": 42,
+  "goal_x": 2.0,
+  "goal_y": 0.0,
+  "with_box": true,
+  "notes": "Domain randomization: каждый эпизод — свой seed → позиция prop box; 4 worker-процесса на одном ПК."
+}

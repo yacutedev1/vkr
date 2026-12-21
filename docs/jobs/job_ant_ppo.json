@@ -1,0 +1,11 @@
+{
+  "kind": "g1_orchestrate_job_v1",
+  "mode": "ant_ppo_train",
+  "out_dir": "ant_train_out",
+  "ant_timesteps": 100000,
+  "ant_envs": 8,
+  "ant_view": "",
+  "ant_view_every": 0,
+  "seed": 0,
+  "notes": "Полное обучение Ant PPO; для live: ant_view=live,best и ant_view_every=5"
+}

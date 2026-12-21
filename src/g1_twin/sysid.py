@@ -7,7 +7,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import mujoco
 
 from .log import RunLog
 
@@ -37,14 +40,33 @@ class SysIdResult:
         }
 
 
-def identify_parameters(request: SysIdRequest) -> SysIdResult:
-    """Stub: полный цикл sysid в этом этапе не реализован."""
-    _ = request
+def identify_parameters(
+    request: SysIdRequest,
+    model: Any | None = None,
+) -> SysIdResult:
+    """MVP: подгонка ``dof_damping`` scale; полный mujoco.sysid — вне scope."""
+    names = {n.strip() for n in request.parameter_names if n.strip()}
+    if "dof_damping_scale" in names or names == {"dof_damping"}:
+        if model is None:
+            from g1_sim import load_scene
+
+            model, _ = load_scene()
+        from .sysid_fit import fit_dof_damping_scale
+
+        fit = fit_dof_damping_scale(model, request.run)
+        return SysIdResult(
+            status="ok",
+            updated_parameters={"dof_damping_scale": fit.best_scale},
+            message=(
+                f"grid search dof_damping scale={fit.best_scale:.4f} "
+                f"joint_qpos_rmse={fit.joint_qpos_rmse:.6e}"
+            ),
+        )
     return SysIdResult(
         status="not_implemented",
         updated_parameters={},
         message=(
-            "g1_twin.sysid.identify_parameters is a stub; "
-            "full mujoco.sysid cycle is out of scope for stage 4"
+            "stub: supported parameter_names: dof_damping_scale; "
+            "full mujoco.sysid not implemented."
         ),
     )

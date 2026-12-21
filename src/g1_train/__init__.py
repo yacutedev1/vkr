@@ -27,3 +27,11 @@ __all__ = [
     "train_avoid_obstacles",
     "train_stand_balance",
 ]
+
+
+def __getattr__(name: str):
+    if name in ("G1PPOConfig", "train_g1_ppo"):
+        from .ppo_g1 import G1PPOConfig, train_g1_ppo
+
+        return G1PPOConfig if name == "G1PPOConfig" else train_g1_ppo
+    raise AttributeError(name)

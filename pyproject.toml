@@ -16,6 +16,8 @@ dependencies = [
 dev = ["pytest"]
 demo = ["dearpygui>=1.10", "onnxruntime>=1.16"]
 locomotion = ["onnxruntime>=1.16"]
+mjx = ["jax"]
+ppo = ["torch>=2.0"]
 
 [project.scripts]
 g1-sim = "g1_sim.cli:main"
@@ -23,6 +25,10 @@ g1-episode = "g1_sim.episode.cli:main"
 g1-demo = "g1_demo.cli:main"
 g1-train = "g1_train.cli:main"
 g1-twin-report = "g1_twin.report:main"
+g1-env-bench = "g1_env.cli:main"
+g1-orchestrate = "g1_orchestrate.cli:main"
+ant-train = "ant_train.cli:main"
+sim-runtime = "sim_runtime.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -43,7 +49,13 @@ g1_demo = [
 g1_deploy = [
     "README.md",
 ]
+ant_assets = [
+    "*.xml",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+markers = [
+    "slow: long integration (roadmap_smoke job)",
+]

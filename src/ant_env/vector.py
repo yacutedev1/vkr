@@ -1,0 +1,101 @@
+"""Vectorized Ant env (subprocess)."""
+
+from __future__ import annotations
+
+import multiprocessing as mp
+from typing import Any
+
+import numpy as np
+
+from .env import ACTION_DIM, AntStepResult, AntWalkEnv, OBSERVATION_DIM
+
+
+def _worker(conn: mp.connection.Connection, max_episode_steps: int) -> None:
+    env = AntWalkEnv(max_episode_steps=max_episode_steps)
+    try:
+        while True:
+            cmd, payload = conn.recv()
+            if cmd == "close":
+                conn.send(("ok", None))
+                break
+            if cmd == "reset":
+                obs = env.reset(seed=payload)
+                conn.send(("ok", obs))
+            elif cmd == "step":
+                conn.send(("ok", env.step(payload)))
+            else:
+                conn.send(("error", f"unknown {cmd}"))
+    except EOFError:
+        pass
+    finally:
+        conn.close()
+
+
+class AntVectorEnv:
+    def __init__(self, n_envs: int, *, max_episode_steps: int = 1000) -> None:
+        if n_envs < 1:
+            raise ValueError("n_envs >= 1")
+        self.n_envs = n_envs
+        self.observation_dim = OBSERVATION_DIM
+        self.action_dim = ACTION_DIM
+        self._ctx = mp.get_context("spawn")
+        self._conns: list[mp.connection.Connection] = []
+        self._procs: list[mp.Process] = []
+        for i in range(n_envs):
+            parent, child = self._ctx.Pipe()
+            p = self._ctx.Process(
+                target=_worker,
+                args=(child, max_episode_steps),
+                name=f"ant-env-{i}",
+                daemon=True,
+            )
+            p.start()
+            child.close()
+            self._conns.append(parent)
+            self._procs.append(p)
+
+    def _recv(self) -> list[Any]:
+        out = []
+        for c in self._conns:
+            tag, payload = c.recv()
+            if tag == "error":
+                raise RuntimeError(str(payload))
+            out.append(payload)
+        return out
+
+    def reset(self, seeds: list[int] | None = None) -> np.ndarray:
+        if seeds is None:
+            seeds = [0] * self.n_envs
+        for c, s in zip(self._conns, seeds):
+            c.send(("reset", int(s)))
+        return np.stack(self._recv(), axis=0)
+
+    def step(self, actions: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[dict]]:
+        for c, a in zip(self._conns, actions):
+            c.send(("step", a))
+        results: list[AntStepResult] = self._recv()
+        obs = np.stack([r.obs for r in results], axis=0)
+        rew = np.asarray([r.reward for r in results], dtype=np.float32)
+        term = np.asarray([r.terminated for r in results], dtype=bool)
+        trunc = np.asarray([r.truncated for r in results], dtype=bool)
+        infos = [r.info for r in results]
+        return obs, rew, term, trunc, infos
+
+    def close(self) -> None:
+        for c in self._conns:
+            try:
+                c.send(("close", None))
+                c.recv()
+            except OSError:
+                pass
+            c.close()
+        for p in self._procs:
+            p.join(timeout=3)
+            if p.is_alive():
+                p.terminate()
+
+    def __enter__(self) -> AntVectorEnv:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()

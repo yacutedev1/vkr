@@ -11,3 +11,14 @@ venv/
 *.log
 .coverage
 htmlcov/
+
+# Локальные артефакты обучения / jobs (не коммитить)
+orchestrate_out*/
+roadmap_smoke_out/
+reports/
+ant_train_out/
+g1_train_out/
+train_out/
+thesis_out/*.json
+thesis_out/*.svg
+*.pt

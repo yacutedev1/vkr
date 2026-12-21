@@ -13,6 +13,59 @@ if TYPE_CHECKING:
 CHECKPOINT_FORMAT = "g1_train_mlp_v1"
 
 
+def policy_state_dict(policy: MlpPolicy) -> dict[str, Any]:
+    """Сериализация весов для broadcast в sim workers (без записи на диск)."""
+    n_actor = len(policy.actor.weights)
+    n_critic = len(policy.critic.weights)
+    state: dict[str, Any] = {
+        "format": CHECKPOINT_FORMAT,
+        "obs_dim": policy.obs_dim,
+        "act_dim": policy.act_dim,
+        "hidden": policy.hidden,
+        "action_scale": policy.action_scale,
+        "log_std": policy.log_std.copy(),
+        "actor_n_layers": n_actor,
+        "critic_n_layers": n_critic,
+    }
+    for i, (W, b) in enumerate(zip(policy.actor.weights, policy.actor.biases)):
+        state[f"actor_W{i}"] = np.asarray(W, dtype=np.float64).copy()
+        state[f"actor_b{i}"] = np.asarray(b, dtype=np.float64).copy()
+    for i, (W, b) in enumerate(zip(policy.critic.weights, policy.critic.biases)):
+        state[f"critic_W{i}"] = np.asarray(W, dtype=np.float64).copy()
+        state[f"critic_b{i}"] = np.asarray(b, dtype=np.float64).copy()
+    return state
+
+
+def load_policy_from_state(state: dict[str, Any]) -> MlpPolicy:
+    """Восстановить политику из ``policy_state_dict``."""
+    from .policy import MlpPolicy
+
+    fmt = state.get("format", CHECKPOINT_FORMAT)
+    if fmt != CHECKPOINT_FORMAT:
+        raise ValueError(f"unknown policy state format {fmt!r}")
+    obs_dim = int(state["obs_dim"])
+    act_dim = int(state["act_dim"])
+    hidden = int(state["hidden"])
+    action_scale = float(state["action_scale"])
+    policy = MlpPolicy(
+        obs_dim,
+        act_dim,
+        hidden=hidden,
+        action_scale=action_scale,
+        seed=0,
+    )
+    n_actor = int(state["actor_n_layers"])
+    n_critic = int(state["critic_n_layers"])
+    actor_W = [np.asarray(state[f"actor_W{i}"], dtype=np.float64) for i in range(n_actor)]
+    actor_b = [np.asarray(state[f"actor_b{i}"], dtype=np.float64) for i in range(n_actor)]
+    critic_W = [np.asarray(state[f"critic_W{i}"], dtype=np.float64) for i in range(n_critic)]
+    critic_b = [np.asarray(state[f"critic_b{i}"], dtype=np.float64) for i in range(n_critic)]
+    policy.actor.load_params(actor_W, actor_b)
+    policy.critic.load_params(critic_W, critic_b)
+    policy.log_std = np.asarray(state["log_std"], dtype=np.float64).copy()
+    return policy
+
+
 def save_checkpoint(
     path: str | Path,
     policy: MlpPolicy,

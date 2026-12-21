@@ -1,0 +1,13 @@
+{
+  "kind": "g1_orchestrate_job_v1",
+  "mode": "g1_ppo_train",
+  "out_dir": "g1_train_out",
+  "g1_timesteps": 8192,
+  "g1_envs": 4,
+  "g1_task": "stand_balance",
+  "g1_max_episode_steps": 200,
+  "g1_view": "",
+  "g1_view_every": 0,
+  "seed": 0,
+  "notes": "PPO на G1 через g1_env; live: g1_view=live,best и g1_view_every=5"
+}

@@ -6,6 +6,7 @@
 
 from .contract import (
     ACTION_DIM,
+    CONTRACT_VERSION,
     HEIGHT_SAMPLE_DIM,
     IMU_ACC_DIM,
     IMU_GYRO_DIM,
@@ -30,6 +31,7 @@ from .stand_balance import (
 
 __all__ = [
     "ACTION_DIM",
+    "CONTRACT_VERSION",
     "DEFAULT_ANG_VEL_SCALE",
     "DEFAULT_FALL_HEIGHT",
     "DEFAULT_FALL_UPRIGHT",

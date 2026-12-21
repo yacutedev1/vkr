@@ -13,8 +13,19 @@ ROS 2, симулятор `unitree_mujoco`, DDS и Warp в этот каркас
 | `g1_sim` | загрузка сцены, `mj_step`, цикл эпизода, CLI |
 | `g1_twin` | `RunLog`, NPZ save/load, CPU-replay, отчёт расхождения (RMSE / max abs), stub sysid |
 | `g1_task` | контракт (суставы `0..28` + IMU) и MVP `StandBalance` (награда / падение) |
-| `g1_train` | демо CPU-trainer: REINFORCE + baseline, numpy MLP, чекпоинт `.npz` |
+| `g1_train` | демо CPU-trainer: REINFORCE + baseline, numpy MLP, чекпоинт `.npz`; `--workers N` — distributed на одном ПК |
+| `g1_env` | headless `G1Env`, `SubprocVectorEnv`, бенчмарк throughput, сбор rollouts для workers |
+| `g1_orchestrate` | job manifest (JSON), локальный планировщик: benchmark / train / twin batch / MJX |
 | `g1_demo` | GUI-демо: задача, политика (zeros/hold/mlp), reward/return/status, Save/Replay/Compare NPZ |
+
+Подробная схема слоёв: `docs/architecture.md`.  
+**Учебный RL (Ant):** `ant_env` + `ant_train` (PPO, PyTorch) — см. раздел ниже.
+
+| Пакет | Роль |
+|---|---|
+| `ant_assets` | MJCF Ant (locomotion) |
+| `ant_env` | среда «бежать вперёд», vector env |
+| `ant_train` | компактный PPO, лог CSV, SVG кривая, MuJoCo viewer |
 
 Ассеты скопированы из [unitree_mujoco](https://github.com/unitreerobotics/unitree_mujoco), коммит `1eb6642e3f3fdfb7fb13a9794fd6a2dd93ea0e7d`. Исходные пути и проверка: `src/g1_assets/SOURCE.md`. Лицензия BSD 3-Clause: `src/g1_assets/LICENSE`. XML и meshes не менялись.
 
@@ -199,6 +210,76 @@ stand = run_episode(
     model, data, contract, max_steps=500, policy="zeros", task=task
 )
 print(stand.status, stand.episode_return, stand.steps)
+```
+
+## Ant: обучение ходьбе/бегу (PPO + графики + просмотр)
+
+```bash
+pip install -e ".[ppo]"
+
+# только обучение + learning_curve.svg
+python -m ant_train --timesteps 100000 --envs 8 --out ant_train_out
+
+# live: текущая политика каждые 5 обновлений PPO (окно MuJoCo)
+python -m ant_train --timesteps 80000 --view live --view-every 5
+
+# best: лучший чекпоинт
+python -m ant_train --timesteps 80000 --view best --view-every 10
+
+# оба режима
+python -m ant_train --view live,best --view-every 8
+
+# только посмотреть сохранённую политику
+python -m ant_train --watch ant_train_out/ant_ppo.pt
+```
+
+Чем проект отличается от «голого» MuJoCo и Gymnasium: `docs/uniqueness.md`.
+
+## Распределённый контур на одном компьютере (ВКР)
+
+Несколько **sim workers** (отдельные процессы) + **learner** в главном процессе. Оркестрация — JSON job, без Kubernetes.
+
+```bash
+# throughput: одна среда vs 2/4 subprocess env
+python3 -m g1_env.cli --steps 80 --envs 2,4
+
+# job: бенчмарк / distributed train / пакетный twin
+python3 -m g1_orchestrate write-manifest -o job.json --mode train_distributed
+python3 -m g1_orchestrate local -m job.json
+
+# обучение с 4 workers
+python3 -m g1_train --steps 300 --workers 4 --task stand_balance -o policy_dist.npz
+```
+
+Опционально GPU-физика (MuJoCo MJX + JAX): `pip install -e ".[mjx]"`, затем  
+`python3 -m g1_orchestrate local --mode mjx_benchmark --workers 4`.
+
+Готовые job manifest: `docs/jobs/` (в т.ч. **avoid_obstacles + domain randomization**).  
+Полный прогон для главы «эксперименты»:
+
+```bash
+powershell -ExecutionPolicy Bypass -File scripts/run_vkr_experiments.ps1
+```
+
+Артефакты: `thesis_out/*.json`, `*.svg`, чекпоинт в `orchestrate_out_avoid/`.
+
+## Единый runtime (план проекта)
+
+Полный план: **`docs/ROADMAP.md`**.
+
+```bash
+# smoke всего каркаса (Ant PPO + twin + G1 bench + HTML)
+powershell -ExecutionPolicy Bypass -File scripts/run_roadmap.ps1
+
+# или
+python -m sim_runtime job docs/jobs/roadmap_smoke.json
+python -m sim_runtime report --out reports
+
+python -m sim_runtime train --robot ant --timesteps 50000 --out ant_train_out
+python -m sim_runtime train --robot g1 --algo ppo --timesteps 8000 --envs 4 --out g1_train_out
+python -m g1_train --ppo --steps 8000 --ppo-envs 4 -o g1_train_out/g1_ppo.pt
+python -m sim_runtime eval --robot ant --policy ant_train_out/ant_ppo.pt --steps 500
+python -m sim_runtime twin --robot ant --log roadmap_smoke_out/ant_twin/ant_smoke.npz
 ```
 
 ## Проверка

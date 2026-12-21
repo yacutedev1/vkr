@@ -1,0 +1,7 @@
+{
+  "kind": "g1_orchestrate_job_v1",
+  "mode": "roadmap_smoke",
+  "out_dir": "roadmap_smoke_out",
+  "seed": 0,
+  "notes": "Быстрый прогон плана B: Ant PPO + Ant twin + G1 benchmark + HTML report"
+}

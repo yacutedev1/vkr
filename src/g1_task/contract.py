@@ -11,6 +11,9 @@ import numpy as np
 
 from g1_device.joint_map import NU, ActuatorSlot, assert_g1_29dof_map
 
+# Версия вектора наблюдения (метаданные twin / rollouts / deploy).
+CONTRACT_VERSION = "g1_obs_v1"
+
 JOINT_DIM = NU
 IMU_QUAT_DIM = 4
 IMU_GYRO_DIM = 3
