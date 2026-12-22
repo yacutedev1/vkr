@@ -8,30 +8,45 @@ from pathlib import Path
 
 from g1_orchestrate import load_manifest, run_job
 
-from .catalog import get_robot
+from .catalog import get_robot, list_robot_ids
 from .report import build_index_html
 
 
+def configure_stdio() -> None:
+    """UTF-8 на Windows/CI — иначе --help с кириллицей падает на cp1252."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+        except (AttributeError, OSError, ValueError):
+            pass
+
+
 def _cmd_train(args: argparse.Namespace) -> int:
+    from sim_runtime.catalog import is_simple_loco
+    from sim_runtime.lab import TrainRequest, train_robot
+
     robot = get_robot(args.robot)
-    if robot.id == "ant":
+    if robot.id == "ant" or is_simple_loco(robot.id):
         try:
             import torch  # noqa: F401
         except ImportError:
             print("pip install -e '.[ppo]'", file=sys.stderr)
             return 2
-        from ant_train.train import PPOConfig, train_ppo
-
         modes = {m.strip() for m in (args.view or "").split(",") if m.strip()}
-        cfg = PPOConfig(
-            total_timesteps=args.timesteps,
-            n_envs=args.envs,
-            seed=args.seed,
-            log_dir=args.out,
-            checkpoint=args.out / "ant_ppo.pt",
+        path = train_robot(
+            TrainRequest(
+                robot=robot.id,
+                timesteps=args.timesteps,
+                n_envs=args.envs,
+                n_steps=256,
+                lr=3e-4,
+                seed=args.seed,
+                out_dir=args.out,
+                view_every=args.view_every,
+                view_live="live" in modes,
+            )
         )
-        train_ppo(cfg, view_modes=modes, view_every=args.view_every)
-        print(f"done robot=ant out={args.out}")
+        print(f"done robot={robot.id} checkpoint={path}")
         return 0
     if robot.id == "g1":
         algo = getattr(args, "algo", "ppo")
@@ -196,13 +211,15 @@ def _cmd_ui(_args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="sim-runtime", description="Ant + G1 sim runtime CLI.")
+    # Help text ASCII-safe: GitHub Actions Windows console is often cp1252.
+    robots = tuple(list_robot_ids())
+    p = argparse.ArgumentParser(prog="sim-runtime", description="Sim Lab runtime CLI (Ant/loco/G1).")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("ui", help="Sim Lab: одно окно обучения и просмотра Ant/G1")
+    sub.add_parser("ui", help="Sim Lab GUI window")
 
-    train = sub.add_parser("train", help="обучение (ant=PPO, g1=REINFORCE/distributed)")
-    train.add_argument("--robot", choices=("ant", "g1"), default="ant")
+    train = sub.add_parser("train", help="train PPO (ant/loco) or G1 PPO/REINFORCE")
+    train.add_argument("--robot", choices=robots, default="ant")
     train.add_argument("--timesteps", type=int, default=50_000)
     train.add_argument("--envs", type=int, default=8)
     train.add_argument("--workers", type=int, default=1)
@@ -214,34 +231,35 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--view", default="")
     train.add_argument("--view-every", type=int, default=0)
 
-    bench = sub.add_parser("bench", help="бенчмарк throughput")
-    bench.add_argument("--robot", choices=("ant", "g1"), default="g1")
+    bench = sub.add_parser("bench", help="throughput benchmark")
+    bench.add_argument("--robot", choices=robots, default="g1")
     bench.add_argument("--steps", type=int, default=80)
     bench.add_argument("--envs", type=int, nargs="+", default=[2, 4])
     bench.add_argument("--task", default="stand_balance")
     bench.add_argument("--seed", type=int, default=0)
     bench.add_argument("--out", type=Path, default=None)
 
-    job = sub.add_parser("job", help="g1_orchestrate manifest")
+    job = sub.add_parser("job", help="run g1_orchestrate manifest")
     job.add_argument("manifest", type=Path)
 
-    report = sub.add_parser("report", help="HTML index артефактов")
+    report = sub.add_parser("report", help="build HTML artifact index")
     report.add_argument("--out", type=Path, default=Path("reports"))
 
-    ev = sub.add_parser("eval", help="headless eval политики (.pt/.npz/.onnx)")
-    ev.add_argument("--robot", choices=("ant", "g1"), default="ant")
+    ev = sub.add_parser("eval", help="headless policy eval (.pt/.npz/.onnx/.py)")
+    ev.add_argument("--robot", choices=robots, default="ant")
     ev.add_argument("--policy", type=Path, required=True)
     ev.add_argument("--steps", type=int, default=500)
     ev.add_argument("--seed", type=int, default=0)
 
-    twin = sub.add_parser("twin", help="replay report по RunLog")
-    twin.add_argument("--robot", choices=("ant", "g1"), default="g1")
+    twin = sub.add_parser("twin", help="replay report from RunLog")
+    twin.add_argument("--robot", choices=robots, default="g1")
     twin.add_argument("--log", type=Path, required=True)
     twin.add_argument("--out", type=Path, default=None)
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
+    configure_stdio()
     args = build_parser().parse_args(argv)
     handlers = {
         "ui": _cmd_ui,

@@ -222,8 +222,12 @@ jobs:
 
       - name: Smoke test (CLI help)
         run: |
+          $env:PYTHONIOENCODING = "utf-8"
+          $env:PYTHONUTF8 = "1"
           & dist\sim_lab\sim_lab.exe --help
           if ($LASTEXITCODE -ne 0) { throw "sim_lab --help failed" }
+          & dist\sim_lab\sim_lab.exe train --help
+          if ($LASTEXITCODE -ne 0) { throw "sim_lab train --help failed" }
         shell: pwsh
 
       - name: Zip onedir bundle

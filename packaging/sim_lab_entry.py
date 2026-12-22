@@ -32,6 +32,12 @@ def _reject_zip_launch() -> None:
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()
+    # UTF-8 before any argparse help (CI Windows often uses cp1252).
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+        except (AttributeError, OSError, ValueError):
+            pass
     try:
         _reject_zip_launch()
     except RuntimeError as exc:
@@ -39,7 +45,7 @@ if __name__ == "__main__":
         raise SystemExit(2) from exc
     from sim_runtime.cli import main
 
-    # Двойной клик / без аргументов → UI.
+    # Double-click / no args -> UI.
     if getattr(sys, "frozen", False) and len(sys.argv) == 1:
         sys.argv.append("ui")
     elif len(sys.argv) == 1:
