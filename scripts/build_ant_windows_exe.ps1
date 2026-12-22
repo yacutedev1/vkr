@@ -65,11 +65,12 @@ if (-not $SkipInstall) {
     Write-Host "[ant-train] Installing package (ppo) + CPU torch + PyInstaller ..."
     & $VenvPy -m pip install -U pip wheel
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & $VenvPy -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+    # Torch только с CPU-индекса; дальше явно PyPI (иначе dearpygui «versions: none»).
+    & $VenvPy -m pip install --default-timeout=120 torch --index-url https://download.pytorch.org/whl/cpu
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     # Non-editable so ant_assets/ant.xml lands in site-packages for PyInstaller.
-    # dearpygui — панель управления (--panel).
-    & $VenvPy -m pip install ".[ppo]" dearpygui pyinstaller
+    & $VenvPy -m pip install --default-timeout=120 --index-url https://pypi.org/simple `
+        "." dearpygui pyinstaller
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
