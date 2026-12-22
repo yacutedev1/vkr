@@ -557,10 +557,11 @@ class DemoController:
         return self.status()
 
     def set_sim_speed(self, speed: float) -> DemoStatus:
-        allowed = (0.25, 1.0, 2.0)
+        allowed = (0.25, 0.5, 1.0, 2.0, 4.0)
         value = float(speed)
+        # Ближайшее допустимое значение (UI может передать 0.5 / 4).
         if value not in allowed:
-            raise ValueError(f"sim_speed must be one of {allowed}, got {speed!r}")
+            value = min(allowed, key=lambda a: abs(a - value))
         self.sim_speed = value
         self.message = f"sim_speed={self.sim_speed}x"
         return self.status()

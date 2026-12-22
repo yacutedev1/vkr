@@ -280,6 +280,39 @@ powershell -ExecutionPolicy Bypass -File scripts/run_vkr_experiments.ps1
 
 Полный план: **`docs/ROADMAP.md`**.
 
+**Sim Lab** — готовый продукт в одном окне:
+
+| Вкладка | Что делает |
+|---------|------------|
+| Обучение | Ant/G1 PPO, пресет и сценарий защиты, progress/ETA, live-кривая, resume с готовой модели |
+| G1 демо | Стойка / обход / props / RunLog / загрузка `.pt` |
+| Twin / Отчёты | Compare RunLog, HTML `reports/index.html` |
+| Модели | Скан `.pt`/`.npz`/`.onnx`, импорт в `models/`, подключение к дообучению и демо |
+| Бенч / Jobs | Throughput + orchestrate manifest |
+| Справка | 3 шага для защиты, версии, настройки |
+
+```bash
+pip install -e ".[demo,ppo]"
+python -m sim_runtime ui
+# или
+sim-runtime ui
+```
+
+Готовые модели: положите `.pt` / `.onnx` в `models/` или выберите «Импорт» во вкладке «Модели».
+
+### Windows exe (один бандл)
+
+Готовый zip после CI: [Releases → Sim Lab Windows (latest)](https://github.com/yacutedev1/vkr/releases/tag/sim-lab-latest)  
+файл `sim_lab_windows_onedir.zip` → распаковать → `Launch_Sim_Lab.bat`.
+
+Локальная сборка:
+
+```bat
+scripts\build_sim_lab_windows_exe.bat
+```
+
+Роботы в Sim Lab: Ant, Hopper, Walker2d, HalfCheetah, G1. После распаковки: `Launch_Sim_Lab.bat` → «Обучение».
+
 ```bash
 # smoke всего каркаса (Ant PPO + twin + G1 bench + HTML)
 powershell -ExecutionPolicy Bypass -File scripts/run_roadmap.ps1

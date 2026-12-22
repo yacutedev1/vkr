@@ -8,7 +8,13 @@ build/
 .venv/
 .venv-build/
 .venv-build-ant/
+.venv-build-simlab/
 venv/
+sim_lab_settings.json
+models/*.pt
+models/*.npz
+models/*.onnx
+!models/README.md
 *.log
 .coverage
 htmlcov/
@@ -18,8 +24,12 @@ orchestrate_out*/
 roadmap_smoke_out/
 reports/
 ant_train_out/
+ant_train_defense/
 g1_train_out/
+sim_lab_*/
+runs/
 train_out/
 thesis_out/*.json
 thesis_out/*.svg
 *.pt
+MUJOCO_LOG.TXT

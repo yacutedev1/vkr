@@ -8,8 +8,9 @@
 | **B** | Единая точка входа, jobs, отчёты, CI | ✅ базово |
 | **C** | G1: PPO/locomotion RL на том же learner API | ✅ базово |
 | **D** | Twin для Ant + единый batch report | ✅ Ant twin smoke |
-| **E** | Загрузка политики (onnx/npz/pt) в runtime | 🔄 `policy_loader` |
+| **E** | Загрузка политики (onnx/npz/pt/py) в runtime | ✅ `policy_loader` + Python `act(obs)` |
 | **F** | ROS/DDS deploy на железо | черновик `g1_deploy` |
+| **G** | Sim Lab продукт: цикл робот→политика→обучение→итерации | ✅ продуктовый цикл |
 
 ---
 
@@ -48,13 +49,29 @@
 ## Фаза E — «Загрузка кода»
 
 - [x] Черновик `DeployContract` (G1)
-- [x] `PolicyLoader`: `.pt` / `.npz` / `.onnx` (`sim_runtime/policy_loader.py`)
+- [x] `PolicyLoader`: `.pt` / `.npz` / `.onnx` / `.py` (`act(obs)`)
 - [x] Headless eval CLI: `sim-runtime eval --robot ant --policy ...`
+- [x] Реестр моделей `sim_runtime/models.py` + UI «Модели» (скан / импорт / validate)
+- [x] Resume PPO из готового `.pt` (`resume_from` в Ant/G1)
+- [x] Примеры Python-политик в `models/` (`ant_zeros_policy.py`, `g1_hold_policy.py`)
 
 ## Фаза F — Исполнение на роботе
 
 - [ ] ROS2 / Unitree transport (из `ros2_stub`)
 - [ ] Watchdog + safe stop
+
+## Фаза G — Sim Lab как продукт
+
+- [x] Единое окно: обучение, G1 демо, twin, бенч, модели, справка
+- [x] Пресет + сценарий «Защита», progress/ETA, блокировки busy
+- [x] Packaging `packaging/sim_lab.spec` + `scripts/build_sim_lab_windows_exe.ps1`
+- [x] Каталог роботов (`catalog.py`) — Ant, Hopper, Walker2d, HalfCheetah, G1
+- [x] Простые loco-среды `loco_env` + PPO `loco_train` (как Ant)
+- [x] Единый цикл: политика → обучение → графики (return / X / survival) → итерации
+- [x] Галерея итераций: `runs/`, `best.pt` / `last.pt` / `iterations/`, сохранение в `models/`
+- [x] Resume только по явному «Продолжить»; скан `sim_lab_*` + `runs/`
+- [ ] CI artifact `sim_lab_windows_onedir` (по мере стабилизации размера бандла)
+- [ ] Preview-кадр MuJoCo внутри Dear PyGui (опционально)
 
 ---
 

@@ -1,4 +1,27 @@
-# Standalone Windows builds (`g1_demo`, `ant_train`)
+# Standalone Windows builds (`sim_lab`, `g1_demo`, `ant_train`)
+
+## `sim_lab` (рекомендуется)
+
+Единый onedir: обучение Ant/G1, G1 демо, twin, модели, бенч.
+
+```bat
+scripts\build_sim_lab_windows_exe.bat
+```
+
+```
+dist\
+  Launch_Sim_Lab.bat
+  sim_lab\
+    sim_lab.exe
+    _internal\
+```
+
+Три шага после распаковки: `Launch_Sim_Lab.bat` → «Сценарий защиты» → при необходимости вкладка «G1 демо» / «Twin».
+
+| File | Role |
+|---|---|
+| `sim_lab_entry.py` | Frozen entry (`ui` по умолчанию) |
+| `sim_lab.spec` | ant_assets + g1_assets + torch + dearpygui + onnxruntime |
 
 ## `g1_demo`
 

@@ -17,12 +17,18 @@ def _mlp(sizes: list[int], activation=nn.Tanh) -> nn.Sequential:
 
 
 class ActorCritic(nn.Module):
-    def __init__(self, obs_dim: int, act_dim: int, hidden: int = 256) -> None:
+    def __init__(
+        self,
+        obs_dim: int,
+        act_dim: int,
+        hidden: int = 256,
+        log_std_init: float = -0.5,
+    ) -> None:
         super().__init__()
         self.actor = _mlp([obs_dim, hidden, hidden, act_dim])
         self.critic = _mlp([obs_dim, hidden, hidden, 1])
-        # Чуть меньше шума на старте, чем zeros → быстрее стабилизация стойки.
-        self.log_std = nn.Parameter(torch.full((act_dim,), -0.5))
+        # Меньше шума на Ant: иначе политика срывается в рывок и падает.
+        self.log_std = nn.Parameter(torch.full((act_dim,), float(log_std_init)))
 
     def forward(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         # Без tanh на mean: иначе политика «сжимается» и плохо исследует.
@@ -39,7 +45,8 @@ class ActorCritic(nn.Module):
 
     def act(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         dist, value = self._dist(obs)
-        action = dist.sample().clamp(-1.0, 1.0)
+        # Сырой sample для log_prob; clip только при подаче в среду.
+        action = dist.sample()
         logp = dist.log_prob(action).sum(-1)
         return action, logp, value
 

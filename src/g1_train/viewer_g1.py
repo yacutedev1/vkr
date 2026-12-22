@@ -21,13 +21,15 @@ def rollout_g1_ppo_viewer(
     steps: int = 800,
     seed: int = 0,
     realtime: bool = True,
+    sim_speed: float = 1.0,
 ) -> float:
     sc = ScenarioConfig(task=task, max_episode_steps=steps, seed=seed)  # type: ignore[arg-type]
     env = G1Env(sc)
     obs = env.reset(seed=seed)
     total = 0.0
     policy.eval()
-    dt = float(env.model.opt.timestep)
+    speed = max(0.1, float(sim_speed))
+    dt = float(env.model.opt.timestep) / speed
     pelvis = mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_BODY, PELVIC_BODY)
 
     with mujoco.viewer.launch_passive(env.model, env.data) as viewer:

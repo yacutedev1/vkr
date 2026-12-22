@@ -1,5 +1,5 @@
-# Standalone Windows onedir: g1_demo and ant_train (PyInstaller).
-# Artifacts: g1_demo_windows_onedir.zip, ant_train_windows_onedir.zip
+# Standalone Windows onedir: sim_lab, g1_demo, ant_train (PyInstaller).
+# Artifacts: sim_lab / g1_demo / ant_train windows_onedir.zip
 
 name: Build Windows exe
 
@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   g1_demo:
@@ -177,3 +177,101 @@ jobs:
           path: ant_train_windows_onedir.zip
           if-no-files-found: error
           retention-days: 30
+
+  sim_lab:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package + PyInstaller + CPU torch
+        run: |
+          python -m pip install -U pip wheel
+          python -m pip install --default-timeout=120 torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --default-timeout=120 --index-url https://pypi.org/simple ".[demo,ppo]" pyinstaller
+        shell: pwsh
+
+      - name: Build onedir (PyInstaller)
+        run: |
+          python -m PyInstaller --noconfirm --clean packaging/sim_lab.spec
+          if (-not (Test-Path "dist\sim_lab\sim_lab.exe")) {
+            throw "Expected output missing: dist\sim_lab\sim_lab.exe"
+          }
+        shell: pwsh
+
+      - name: Write Launch_Sim_Lab.bat
+        run: |
+          @"
+          @echo off
+          rem Sim Lab — распакуйте zip, затем этот bat.
+          cd /d "%~dp0sim_lab"
+          if "%~1"=="" (sim_lab.exe ui) else (sim_lab.exe %*)
+          if errorlevel 1 pause
+          "@ | Set-Content -Encoding ASCII "dist\Launch_Sim_Lab.bat"
+        shell: pwsh
+
+      - name: Smoke test (CLI help)
+        run: |
+          & dist\sim_lab\sim_lab.exe --help
+          if ($LASTEXITCODE -ne 0) { throw "sim_lab --help failed" }
+        shell: pwsh
+
+      - name: Zip onedir bundle
+        run: |
+          $staging = "artifact_staging_simlab"
+          New-Item -ItemType Directory -Force -Path $staging | Out-Null
+          Copy-Item -Recurse "dist\sim_lab" "$staging\sim_lab"
+          Copy-Item "dist\Launch_Sim_Lab.bat" "$staging\Launch_Sim_Lab.bat"
+          Compress-Archive -Path "$staging\*" -DestinationPath "sim_lab_windows_onedir.zip" -Force
+          Get-Item "sim_lab_windows_onedir.zip" | Format-List Name, Length
+        shell: pwsh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sim_lab_windows_onedir-py${{ matrix.python-version }}
+          path: sim_lab_windows_onedir.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  # Публичный zip на странице Releases — чтобы скачать без Actions.
+  publish_sim_lab_release:
+    needs: [sim_lab]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download sim_lab artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sim_lab_windows_onedir-py3.11
+          path: release_assets
+
+      - name: Publish / update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: sim-lab-latest
+          name: Sim Lab Windows (latest)
+          body: |
+            Standalone **Sim Lab** для Windows (без Python).
+
+            1. Скачайте `sim_lab_windows_onedir.zip`
+            2. Распакуйте архив
+            3. Запустите `Launch_Sim_Lab.bat` или `sim_lab\sim_lab.exe`
+
+            Роботы: Ant, Hopper, Walker2d, HalfCheetah, G1.
+            Не запускайте exe изнутри zip.
+          files: release_assets/sim_lab_windows_onedir.zip
+          make_latest: true
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

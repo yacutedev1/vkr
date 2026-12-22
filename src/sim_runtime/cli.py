@@ -189,9 +189,17 @@ def _cmd_twin(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_ui(_args: argparse.Namespace) -> int:
+    from sim_runtime.ui import run_ui
+
+    return run_ui()
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="sim-runtime", description="Ant + G1 sim runtime CLI.")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("ui", help="Sim Lab: одно окно обучения и просмотра Ant/G1")
 
     train = sub.add_parser("train", help="обучение (ant=PPO, g1=REINFORCE/distributed)")
     train.add_argument("--robot", choices=("ant", "g1"), default="ant")
@@ -236,6 +244,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     handlers = {
+        "ui": _cmd_ui,
         "train": _cmd_train,
         "bench": _cmd_bench,
         "job": _cmd_job,

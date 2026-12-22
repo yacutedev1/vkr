@@ -102,6 +102,15 @@ class SubprocVectorEnv:
         obs_list = self._recv_all()
         return np.stack(obs_list, axis=0)
 
+    def reset_one(self, index: int, *, seed: int = 0) -> np.ndarray:
+        if not 0 <= index < self.n_envs:
+            raise IndexError(index)
+        self._conns[index].send(("reset", int(seed)))
+        tag, payload = self._conns[index].recv()
+        if tag == "error":
+            raise RuntimeError(str(payload))
+        return np.asarray(payload, dtype=np.float32)
+
     def step(self, actions: np.ndarray) -> VectorStepResult:
         actions = np.asarray(actions, dtype=float)
         if actions.shape != (self.n_envs, self.action_dim):
