@@ -1,4 +1,4 @@
-"""CLI: ant-train (PPO + графики + viewer)."""
+"""CLI: ant-train (PPO + графики + viewer + панель)."""
 
 from __future__ import annotations
 
@@ -16,12 +16,20 @@ from .viewer import watch_checkpoint
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="ant-train",
-        description="Ant locomotion PPO (PyTorch). В exe без аргументов — режим --demo.",
+        description=(
+            "Ant locomotion PPO (PyTorch). "
+            "В exe без аргументов — панель управления (--panel)."
+        ),
+    )
+    p.add_argument(
+        "--panel",
+        action="store_true",
+        help="окно управления: параметры, обучение, live viewer, просмотр",
     )
     p.add_argument(
         "--demo",
         action="store_true",
-        help="короткое обучение (1 среда) и просмотр; удобно при двойном клике по exe",
+        help="короткое обучение (1 среда) и просмотр без панели",
     )
     p.add_argument("--timesteps", type=int, default=100_000)
     # В frozen на Windows subprocess vector env (spawn) ломает PyInstaller → по умолчанию 1.
@@ -60,11 +68,15 @@ def main(argv: list[str] | None = None) -> int:
 
     args = build_parser().parse_args(argv)
 
+    if args.panel:
+        from ant_train.panel import run_panel
+
+        return run_panel()
+
     if args.demo:
         print(
             "Ant demo: короткое обучение PPO (1 среда), затем MuJoCo viewer.\n"
-            "Закройте окно viewer или дождитесь конца эпизода.\n"
-            "Полное обучение: ant_train.exe --timesteps 100000 --out ant_train_out\n"
+            "Или панель: ant_train.exe --panel\n"
         )
         out = Path("ant_train_out")
         cfg = PPOConfig(
@@ -72,6 +84,7 @@ def main(argv: list[str] | None = None) -> int:
             n_envs=1,
             n_steps=128,
             n_epochs=2,
+            lr=args.lr,
             seed=args.seed,
             log_dir=out,
             checkpoint=out / "ant_ppo.pt",
@@ -82,8 +95,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.watch is not None:
+        ckpt = Path(args.watch)
+        if not ckpt.is_file():
+            print(
+                f"Чекпоинт не найден: {ckpt}\n"
+                "Сначала обучите, например:\n"
+                "  ant_train.exe --panel\n"
+                "  или: ant_train.exe --timesteps 20000 --out ant_train_out --view live --view-every 5\n"
+                f"затем: ant_train.exe --watch {ckpt}",
+                file=sys.stderr,
+            )
+            return 1
         watch_checkpoint(
-            str(args.watch),
+            str(ckpt),
             obs_dim=OBSERVATION_DIM,
             act_dim=ACTION_DIM,
         )
@@ -102,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
         total_timesteps=args.timesteps,
         n_envs=n_envs,
         n_steps=args.n_steps,
+        lr=args.lr,
         seed=args.seed,
         log_dir=args.out,
         checkpoint=args.out / "ant_ppo.pt",

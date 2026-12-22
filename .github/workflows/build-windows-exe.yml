@@ -121,7 +121,7 @@ jobs:
         run: |
           python -m pip install -U pip wheel
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install ".[ppo]" pyinstaller
+          python -m pip install ".[ppo]" dearpygui pyinstaller
 
       - name: Build onedir (PyInstaller)
         run: |
@@ -136,15 +136,15 @@ jobs:
           @"
           @echo off
           cd /d "%~dp0ant_train"
-          if "%~1"=="" (ant_train.exe --demo) else (ant_train.exe %*)
+          if "%~1"=="" (ant_train.exe --panel) else (ant_train.exe %*)
           if errorlevel 1 pause
           "@ | Set-Content -Encoding ASCII "dist\Launch_Ant_Train.bat"
           @"
           @echo off
           cd /d "%~dp0ant_train"
-          ant_train.exe --demo
+          ant_train.exe --panel
           if errorlevel 1 pause
-          "@ | Set-Content -Encoding ASCII "dist/Run_Ant_Demo.bat"
+          "@ | Set-Content -Encoding ASCII "dist\Run_Ant_Panel.bat"
         shell: pwsh
 
       - name: Smoke test (headless PPO, no OpenGL)
@@ -164,7 +164,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
           Copy-Item -Recurse "dist\ant_train" "$staging\ant_train"
           Copy-Item "dist\Launch_Ant_Train.bat" "$staging\Launch_Ant_Train.bat"
-          Copy-Item "dist\Run_Ant_Demo.bat" "$staging\Run_Ant_Demo.bat"
+          Copy-Item "dist\Run_Ant_Panel.bat" "$staging\Run_Ant_Panel.bat"
           Compress-Archive -Path "$staging\*" -DestinationPath "ant_train_windows_onedir.zip" -Force
           Get-Item "ant_train_windows_onedir.zip" | Format-List Name, Length
         shell: pwsh

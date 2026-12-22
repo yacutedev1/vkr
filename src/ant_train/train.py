@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -60,8 +62,14 @@ def train_ppo(
     *,
     view_modes: set[str] | None = None,
     view_every: int = 0,
+    on_update: Callable[[dict[str, Any]], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> Path:
-    """Обучение; view_modes: ``live``, ``best`` (пусто = без окна)."""
+    """Обучение; view_modes: ``live``, ``best`` (пусто = без окна).
+
+    ``on_update`` вызывается после каждого PPO update (status dict).
+    ``should_stop`` — если True, цикл прерывается (чекпоинт сохраняется).
+    """
     cfg = config or PPOConfig()
     view_modes = view_modes or set()
     view_every = int(view_every)
@@ -203,6 +211,20 @@ def train_ppo(
                 )
 
             update += 1
+            if on_update is not None:
+                on_update(
+                    {
+                        "update": update,
+                        "timesteps": timesteps,
+                        "total_timesteps": cfg.total_timesteps,
+                        "mean_ep_return": mean_ep_return,
+                        "best_return": best_return,
+                        "episodes": global_ep,
+                        "checkpoint": str(cfg.checkpoint),
+                        "device": str(device),
+                    }
+                )
+
             if view_every > 0 and update % view_every == 0:
                 policy_cpu = ActorCritic(OBSERVATION_DIM, ACTION_DIM, hidden=cfg.hidden)
                 policy_cpu.load_state_dict(policy.state_dict())
@@ -216,6 +238,9 @@ def train_ppo(
             if update % 5 == 0:
                 logger.write_return_svg()
                 logger.flush_csv()
+
+            if should_stop is not None and should_stop():
+                break
 
     finally:
         if use_vector:

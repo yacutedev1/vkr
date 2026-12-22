@@ -231,6 +231,9 @@ python -m ant_train --view live,best --view-every 8
 
 # только посмотреть сохранённую политику
 python -m ant_train --watch ant_train_out/ant_ppo.pt
+
+# панель управления (нужен dearpygui: pip install -e ".[demo,ppo]")
+python -m ant_train --panel
 ```
 
 #### Windows exe (без Python)
@@ -241,7 +244,7 @@ python -m ant_train --watch ant_train_out/ant_ppo.pt
 scripts\build_ant_windows_exe.bat
 ```
 
-Результат: `dist\ant_train\ant_train.exe`, `dist\Launch_Ant_Train.bat`. Те же аргументы, что у `python -m ant_train` (обучение, `--view live`, `--watch checkpoint.pt`). Распакуйте zip перед запуском. Spec: `packaging/ant_train.spec`, детали — `packaging/README.md`.
+Результат: `dist\ant_train\ant_train.exe`, `Launch_Ant_Train.bat`, `Run_Ant_Panel.bat`. **Распакуйте zip**. Двойной клик → **панель** (`--panel`): timesteps / lr / live viewer / стоп / смотреть чекпоинт. Без панели из консоли: `ant_train.exe --timesteps 20000 --view live --view-every 5`. В exe `--envs 1`. Spec: `packaging/ant_train.spec`.
 
 Чем проект отличается от «голого» MuJoCo и Gymnasium: `docs/uniqueness.md`.
 

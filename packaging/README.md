@@ -82,7 +82,7 @@ The same spec can produce a native binary for smoke-testing packaging (e.g. `--m
 
 ## `ant_train` (Ant PPO + MuJoCo viewer)
 
-PyInstaller **onedir** with **CPU PyTorch**, `ant_assets/ant.xml`, MuJoCo. No Dear PyGui / ONNX / G1 assets.
+PyInstaller **onedir** with **CPU PyTorch**, `ant_assets/ant.xml`, MuJoCo, **dearpygui** control panel. No ONNX / G1 assets.
 
 ### Build
 
@@ -96,7 +96,8 @@ or:
 powershell -ExecutionPolicy Bypass -File scripts\build_ant_windows_exe.ps1
 ```
 
-Uses `.venv-build-ant`, installs `torch` (CPU wheel) + `".[ppo]"` + PyInstaller.
+Uses `.venv-build-ant`, installs `torch` (CPU wheel) + `".[ppo]"` + `dearpygui` + PyInstaller.
+Double-click / no args → `--panel` (timesteps, lr, train, live viewer, watch).
 
 Outputs:
 

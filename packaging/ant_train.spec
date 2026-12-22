@@ -73,6 +73,15 @@ try:
 except Exception:
     pass
 
+# Control panel (double-click default).
+try:
+    dpg_datas, dpg_bins, dpg_hidden = collect_all("dearpygui")
+    datas += dpg_datas
+    binaries += dpg_bins
+    hiddenimports += dpg_hidden
+except Exception:
+    pass
+
 hiddenimports += [
     "ant_assets",
     "ant_assets.runtime",
@@ -85,8 +94,11 @@ hiddenimports += [
     "ant_train.ppo",
     "ant_train.viewer",
     "ant_train.logger",
+    "ant_train.panel",
+    "ant_train.plot_returns",
     "mujoco.viewer",
     "mujoco.glfw",
+    "dearpygui.dearpygui",
     "numpy",
     "torch",
 ]
@@ -112,7 +124,6 @@ a = Analysis(
         "mujoco.studio",
         "mujoco_studio_wasm",
         "onnxruntime",
-        "dearpygui",
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,

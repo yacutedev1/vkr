@@ -68,7 +68,8 @@ if (-not $SkipInstall) {
     & $VenvPy -m pip install torch --index-url https://download.pytorch.org/whl/cpu
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     # Non-editable so ant_assets/ant.xml lands in site-packages for PyInstaller.
-    & $VenvPy -m pip install ".[ppo]" pyinstaller
+    # dearpygui — панель управления (--panel).
+    & $VenvPy -m pip install ".[ppo]" dearpygui pyinstaller
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
@@ -96,19 +97,19 @@ $LaunchBat = Join-Path $RepoRoot "dist\Launch_Ant_Train.bat"
 rem Ant PPO (без Python). Сначала распакуйте zip полностью.
 cd /d "%~dp0ant_train"
 if "%~1"=="" (
-  echo Запуск demo: короткое обучение + MuJoCo viewer...
-  ant_train.exe --demo
+  echo Запуск панели управления Ant PPO...
+  ant_train.exe --panel
 ) else (
   ant_train.exe %*
 )
 if errorlevel 1 pause
 "@ | Set-Content -Encoding ASCII $LaunchBat
 
-$DemoBat = Join-Path $RepoRoot "dist\Run_Ant_Demo.bat"
+$DemoBat = Join-Path $RepoRoot "dist\Run_Ant_Panel.bat"
 @"
 @echo off
 cd /d "%~dp0ant_train"
-ant_train.exe --demo
+ant_train.exe --panel
 if errorlevel 1 pause
 "@ | Set-Content -Encoding ASCII $DemoBat
 
@@ -117,8 +118,12 @@ Write-Host "[ant-train] OK"
 Write-Host "  EXE:      $Exe"
 Write-Host "  Shortcut: $LaunchBat"
 Write-Host ""
+Write-Host "Панель (рекомендуется):"
+Write-Host "  dist\ant_train\ant_train.exe --panel"
+Write-Host "  или: dist\Run_Ant_Panel.bat / dist\Launch_Ant_Train.bat"
+Write-Host ""
+Write-Host "Обучение с live viewer из консоли:"
+Write-Host "  dist\ant_train\ant_train.exe --timesteps 20000 --envs 1 --view live --view-every 5 --out ant_train_out"
+Write-Host ""
 Write-Host "Headless smoke:"
 Write-Host "  dist\ant_train\ant_train.exe --timesteps 512 --envs 1 --steps-per-rollout 32 --out dist\ant_smoke_out"
-Write-Host ""
-Write-Host "Viewer (после обучения):"
-Write-Host "  dist\ant_train\ant_train.exe --watch dist\ant_smoke_out\ant_ppo.pt"
