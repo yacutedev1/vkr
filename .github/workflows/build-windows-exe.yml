@@ -135,10 +135,16 @@ jobs:
         run: |
           @"
           @echo off
-          rem Ant PPO train/watch — extract zip before running.
           cd /d "%~dp0ant_train"
-          start "" "ant_train.exe" %*
+          if "%~1"=="" (ant_train.exe --demo) else (ant_train.exe %*)
+          if errorlevel 1 pause
           "@ | Set-Content -Encoding ASCII "dist\Launch_Ant_Train.bat"
+          @"
+          @echo off
+          cd /d "%~dp0ant_train"
+          ant_train.exe --demo
+          if errorlevel 1 pause
+          "@ | Set-Content -Encoding ASCII "dist/Run_Ant_Demo.bat"
         shell: pwsh
 
       - name: Smoke test (headless PPO, no OpenGL)
@@ -158,6 +164,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
           Copy-Item -Recurse "dist\ant_train" "$staging\ant_train"
           Copy-Item "dist\Launch_Ant_Train.bat" "$staging\Launch_Ant_Train.bat"
+          Copy-Item "dist\Run_Ant_Demo.bat" "$staging\Run_Ant_Demo.bat"
           Compress-Archive -Path "$staging\*" -DestinationPath "ant_train_windows_onedir.zip" -Force
           Get-Item "ant_train_windows_onedir.zip" | Format-List Name, Length
         shell: pwsh

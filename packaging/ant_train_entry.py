@@ -39,4 +39,7 @@ if __name__ == "__main__":
     except RuntimeError as exc:
         print(exc, file=sys.stderr)
         raise SystemExit(2) from exc
+    # Двойной клик по exe без консольных аргументов → короткий demo + viewer.
+    if getattr(sys, "frozen", False) and len(sys.argv) == 1:
+        sys.argv.append("--demo")
     raise SystemExit(main())

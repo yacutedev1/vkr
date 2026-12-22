@@ -93,12 +93,24 @@ if (-not (Test-Path $Exe)) {
 $LaunchBat = Join-Path $RepoRoot "dist\Launch_Ant_Train.bat"
 @"
 @echo off
-rem Ant PPO: обучение / просмотр (без Python). Сначала распакуйте zip.
-rem Пример: ant_train.exe --watch ant_ppo.pt
-rem Пример: ant_train.exe --timesteps 50000 --view live --view-every 5
+rem Ant PPO (без Python). Сначала распакуйте zip полностью.
 cd /d "%~dp0ant_train"
-start "" "ant_train.exe" %*
+if "%~1"=="" (
+  echo Запуск demo: короткое обучение + MuJoCo viewer...
+  ant_train.exe --demo
+) else (
+  ant_train.exe %*
+)
+if errorlevel 1 pause
 "@ | Set-Content -Encoding ASCII $LaunchBat
+
+$DemoBat = Join-Path $RepoRoot "dist\Run_Ant_Demo.bat"
+@"
+@echo off
+cd /d "%~dp0ant_train"
+ant_train.exe --demo
+if errorlevel 1 pause
+"@ | Set-Content -Encoding ASCII $DemoBat
 
 Write-Host ""
 Write-Host "[ant-train] OK"

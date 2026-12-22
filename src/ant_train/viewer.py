@@ -27,11 +27,16 @@ def rollout_with_viewer(
     policy.eval()
     dt = float(env.model.opt.timestep)
 
+    mujoco.mj_forward(env.model, env.data)
     with mujoco.viewer.launch_passive(env.model, env.data) as viewer:
         viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
         viewer.cam.trackbodyid = mujoco.mj_name2id(
             env.model, mujoco.mjtObj.mjOBJ_BODY, "torso"
         )
+        viewer.cam.distance = 4.0
+        viewer.cam.elevation = -20.0
+        viewer.cam.azimuth = 90.0
+        viewer.sync()
         step_i = 0
         while viewer.is_running() and step_i < steps:
             with torch.no_grad():

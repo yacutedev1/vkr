@@ -75,6 +75,7 @@ except Exception:
 
 hiddenimports += [
     "ant_assets",
+    "ant_assets.runtime",
     "ant_env",
     "ant_env.env",
     "ant_env.vector",

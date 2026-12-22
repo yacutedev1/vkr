@@ -9,6 +9,7 @@ import mujoco
 import numpy as np
 
 from ant_assets import ANT_XML
+from ant_assets.runtime import is_frozen
 
 CONTRACT_VERSION = "ant_obs_v1"
 ACTION_DIM = 8
@@ -31,7 +32,13 @@ class AntStepResult:
 
 
 def load_ant() -> tuple[mujoco.MjModel, mujoco.MjData]:
-    model = mujoco.MjModel.from_xml_path(str(ANT_XML))
+    path = ANT_XML
+    if not path.is_file():
+        raise FileNotFoundError(f"Ant MJCF not found: {path}")
+    if is_frozen():
+        model = mujoco.MjModel.from_xml_string(path.read_text(encoding="utf-8"))
+    else:
+        model = mujoco.MjModel.from_xml_path(str(path))
     data = mujoco.MjData(model)
     return model, data
 
