@@ -257,12 +257,45 @@ def run_panel() -> int:
         if dpg.does_item_exist("status_label"):
             dpg.set_value("status_label", text)
 
+    def apply_preset_defense() -> None:
+        """Пресет под защиту: дольше, без live (быстрее), отдельная папка."""
+        dpg.set_value("timesteps", 200_000)
+        dpg.set_value("n_envs", 1)
+        dpg.set_value("n_steps", 256)
+        dpg.set_value("lr", 3e-4)
+        dpg.set_value("seed", 0)
+        dpg.set_value("view_every", 0)
+        dpg.set_value("out_dir", "ant_train_defense")
+        _set_status(
+            "пресет «для защиты»: 200k steps, viewer=0, out=ant_train_defense — нажмите «Обучить»"
+        )
+
+    def apply_preset_quick() -> None:
+        dpg.set_value("timesteps", 30_000)
+        dpg.set_value("n_envs", 1)
+        dpg.set_value("n_steps", 256)
+        dpg.set_value("lr", 3e-4)
+        dpg.set_value("view_every", 10)
+        dpg.set_value("out_dir", "ant_train_quick")
+        _set_status("пресет «быстрый»: 30k + live каждые 10 — нажмите «Обучить + live viewer»")
+
     dpg.create_context()
     _bind_cyrillic_font(dpg)
-    dpg.create_viewport(title="Ant PPO", width=560, height=560)
-    with dpg.window(label="Ant PPO — обучение и просмотр", tag="main", width=540, height=540):
+    dpg.create_viewport(title="Ant PPO", width=580, height=620)
+    with dpg.window(label="Ant PPO — обучение и просмотр", tag="main", width=560, height=600):
         dpg.add_text("Параметры (меняйте до старта обучения)")
-        dpg.add_input_int(label="timesteps", default_value=50_000, tag="timesteps", width=220)
+        with dpg.group(horizontal=True):
+            dpg.add_button(
+                label="Пресет: для защиты",
+                callback=lambda: apply_preset_defense(),
+                width=160,
+            )
+            dpg.add_button(
+                label="Пресет: быстрый",
+                callback=lambda: apply_preset_quick(),
+                width=140,
+            )
+        dpg.add_input_int(label="timesteps", default_value=200_000, tag="timesteps", width=220)
         dpg.add_input_int(label="envs (в exe = 1)", default_value=1, tag="n_envs", width=220)
         dpg.add_input_int(label="steps/rollout", default_value=256, tag="n_steps", width=220)
         dpg.add_input_float(
@@ -275,11 +308,11 @@ def run_panel() -> int:
         dpg.add_input_int(label="seed", default_value=0, tag="seed", width=220)
         dpg.add_input_int(
             label="viewer каждые N updates (0=выкл)",
-            default_value=5,
+            default_value=0,
             tag="view_every",
             width=220,
         )
-        dpg.add_input_text(label="папка out", default_value="ant_train_out", tag="out_dir")
+        dpg.add_input_text(label="папка out", default_value="ant_train_defense", tag="out_dir")
         dpg.add_spacer(height=8)
         with dpg.group(horizontal=True):
             dpg.add_button(label="Обучить", callback=lambda: start_train(False), width=120)

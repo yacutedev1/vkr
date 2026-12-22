@@ -198,12 +198,14 @@ def train_ppo(
                     nn.utils.clip_grad_norm_(policy.parameters(), 0.5)
                     opt.step()
 
-            mean_ep_return = float(
-                np.mean([r["return"] for r in logger.rows[-min(20, len(logger.rows)):] if "return" in r])
-                if logger.rows
-                else 0.0
-            )
-            if mean_ep_return > best_return:
+            recent = [
+                float(r["return"])
+                for r in logger.rows[-min(20, len(logger.rows)) :]
+                if "return" in r
+            ]
+            # Раньше при пустом списке ставили 0.0 → ложный best-checkpoint.
+            mean_ep_return = float(np.mean(recent)) if recent else float("-inf")
+            if recent and mean_ep_return > best_return:
                 best_return = mean_ep_return
                 cfg.checkpoint.parent.mkdir(parents=True, exist_ok=True)
                 torch.save(

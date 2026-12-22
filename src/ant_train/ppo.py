@@ -21,27 +21,32 @@ class ActorCritic(nn.Module):
         super().__init__()
         self.actor = _mlp([obs_dim, hidden, hidden, act_dim])
         self.critic = _mlp([obs_dim, hidden, hidden, 1])
-        self.log_std = nn.Parameter(torch.zeros(act_dim))
+        # Чуть меньше шума на старте, чем zeros → быстрее стабилизация стойки.
+        self.log_std = nn.Parameter(torch.full((act_dim,), -0.5))
 
     def forward(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        mean = torch.tanh(self.actor(obs))
+        # Без tanh на mean: иначе политика «сжимается» и плохо исследует.
+        # Ограничение действий — clip в env / при sample.
+        mean = self.actor(obs)
         value = self.critic(obs).squeeze(-1)
         return mean, value
 
-    def act(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    def _dist(self, obs: torch.Tensor) -> tuple[Normal, torch.Tensor]:
         mean, value = self.forward(obs)
-        std = self.log_std.exp().expand_as(mean)
-        dist = Normal(mean, std)
-        action = dist.sample()
+        log_std = self.log_std.clamp(-5.0, 2.0)
+        std = log_std.exp().expand_as(mean)
+        return Normal(mean, std), value
+
+    def act(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        dist, value = self._dist(obs)
+        action = dist.sample().clamp(-1.0, 1.0)
         logp = dist.log_prob(action).sum(-1)
         return action, logp, value
 
     def evaluate(
         self, obs: torch.Tensor, actions: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        mean, value = self.forward(obs)
-        std = self.log_std.exp().expand_as(mean)
-        dist = Normal(mean, std)
+        dist, value = self._dist(obs)
         logp = dist.log_prob(actions).sum(-1)
         entropy = dist.entropy().sum(-1)
         return logp, value, entropy

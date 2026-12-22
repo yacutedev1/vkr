@@ -16,7 +16,9 @@ ACTION_DIM = 8
 # qpos without x,y (13) + qvel (14)
 OBSERVATION_DIM = 27
 
-_CTRL_WEIGHT = 0.5
+# Gymnasium Ant-v4 uses 0.5; для учебного прогона чуть мягче — иначе ctrl-штраф
+# часто перекрывает forward+healthy и return долго остаётся сильно отрицательным.
+_CTRL_WEIGHT = 0.05
 _CONTACT_WEIGHT = 5e-4
 _HEALTHY_Z = (0.2, 1.0)
 _FORWARD_SCALE = 1.0
