@@ -14,6 +14,27 @@ from ant_env import ACTION_DIM, OBSERVATION_DIM
 from ant_train.train import PPOConfig, train_ppo
 from ant_train.viewer import watch_checkpoint
 
+# Иначе кириллица в dearpygui рисуется как «????».
+_CYRILLIC_FONT_CANDIDATES = (
+    Path("C:/Windows/Fonts/arial.ttf"),
+    Path("C:/Windows/Fonts/segoeui.ttf"),
+    Path("C:/Windows/Fonts/tahoma.ttf"),
+    Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+    Path("/usr/share/fonts/TTF/DejaVuSans.ttf"),
+)
+
+
+def _bind_cyrillic_font(dpg: Any) -> None:
+    for path in _CYRILLIC_FONT_CANDIDATES:
+        if not path.is_file():
+            continue
+        with dpg.font_registry():
+            with dpg.font(str(path), 16) as font:
+                dpg.add_font_range_hint(dpg.mvFontRangeHint_Default)
+                dpg.add_font_range_hint(dpg.mvFontRangeHint_Cyrillic)
+                dpg.bind_font(font)
+        return
+
 
 def run_panel() -> int:
     try:
@@ -176,6 +197,7 @@ def run_panel() -> int:
             dpg.set_value("status_label", text)
 
     dpg.create_context()
+    _bind_cyrillic_font(dpg)
     dpg.create_viewport(title="Ant PPO", width=560, height=560)
     with dpg.window(label="Ant PPO — обучение и просмотр", tag="main", width=540, height=540):
         dpg.add_text("Параметры (меняйте до старта обучения)")
