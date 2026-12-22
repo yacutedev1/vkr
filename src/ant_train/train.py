@@ -217,6 +217,14 @@ def train_ppo(
                 )
 
             update += 1
+            logger.log_update(
+                update=update,
+                timesteps=timesteps,
+                total_timesteps=cfg.total_timesteps,
+                mean_ep_return=mean_ep_return,
+                best_return=best_return,
+                episodes=global_ep,
+            )
             if on_update is not None:
                 on_update(
                     {
@@ -228,6 +236,7 @@ def train_ppo(
                         "episodes": global_ep,
                         "checkpoint": str(cfg.checkpoint),
                         "device": str(device),
+                        "log_txt": str(logger.txt_path),
                     }
                 )
 
@@ -251,10 +260,13 @@ def train_ppo(
     finally:
         if use_vector:
             vec.close()  # type: ignore[union-attr]
+        try:
+            logger.flush_csv()
+            logger.write_return_svg()
+            logger.write_summary()
+        except Exception:
+            logger.close()
 
-    logger.flush_csv()
-    logger.write_return_svg()
-    logger.write_summary()
     if not cfg.checkpoint.is_file():
         cfg.checkpoint.parent.mkdir(parents=True, exist_ok=True)
         torch.save({"policy": policy.state_dict(), "config": cfg}, cfg.checkpoint)

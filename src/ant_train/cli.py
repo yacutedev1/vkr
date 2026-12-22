@@ -134,7 +134,9 @@ def main(argv: list[str] | None = None) -> int:
     path = train_ppo(cfg, view_modes=modes, view_every=args.view_every)
     print(f"checkpoint={path}")
     print(f"curve={args.out / 'learning_curve.svg'}")
-    print(f"log={args.out / 'train_log.csv'}")
+    print(f"log_csv={args.out / 'train_log.csv'}")
+    print(f"log_txt={args.out / 'train_log.txt'}")
+    print(f"report={args.out / 'train_report.txt'}")
     return 0
 
 

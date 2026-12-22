@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import threading
 import traceback
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -114,9 +116,11 @@ def run_panel() -> int:
                 should_stop=lambda: bool(state["stop"]),
             )
             curve = cfg.log_dir / "learning_curve.svg"
+            log_txt = cfg.log_dir / "train_log.txt"
+            report = cfg.log_dir / "train_report.txt"
             _set_status(
-                f"готово: checkpoint={path}  curve={curve}  "
-                "(кнопка «Смотреть» — MuJoCo viewer)"
+                f"готово: {path.name}  log={log_txt.name}  report={report.name}  "
+                f"curve={curve.name} — кнопки «Лог TXT» / «Папка»"
             )
         except Exception as exc:  # noqa: BLE001 — показать в UI
             _set_status(f"ошибка: {exc}\n{traceback.format_exc()[-400:]}")
@@ -173,10 +177,9 @@ def run_panel() -> int:
 
         threading.Thread(target=_run, daemon=True, name="ant-watch").start()
 
-    def open_curve() -> None:
-        path = Path(str(dpg.get_value("out_dir") or "ant_train_out")) / "learning_curve.svg"
-        if not path.is_file():
-            _set_status(f"нет графика: {path}")
+    def _open_path(path: Path) -> None:
+        if not path.exists():
+            _set_status(f"нет файла: {path}")
             return
         try:
             if sys.platform == "win32":
@@ -186,9 +189,67 @@ def run_panel() -> int:
                 )
             else:
                 subprocess.Popen(["xdg-open", str(path)])  # noqa: S603
-            _set_status(f"открыт {path}")
+            _set_status(f"открыт {path.resolve()}")
         except OSError as exc:
-            _set_status(f"не удалось открыть SVG: {exc}")
+            _set_status(f"не удалось открыть: {exc}")
+
+    def open_curve() -> None:
+        _open_path(Path(str(dpg.get_value("out_dir") or "ant_train_out")) / "learning_curve.svg")
+
+    def open_log_txt() -> None:
+        out = Path(str(dpg.get_value("out_dir") or "ant_train_out"))
+        for name in ("train_log.txt", "train_report.txt"):
+            p = out / name
+            if p.is_file():
+                _open_path(p)
+                return
+        _set_status(f"нет TXT-лога в {out} — сначала обучите")
+
+    def open_out_folder() -> None:
+        out = Path(str(dpg.get_value("out_dir") or "ant_train_out"))
+        out.mkdir(parents=True, exist_ok=True)
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer", str(out.resolve())])  # noqa: S603
+            else:
+                subprocess.Popen(["xdg-open", str(out.resolve())])  # noqa: S603
+            _set_status(f"папка логов: {out.resolve()}")
+        except OSError as exc:
+            _set_status(f"не удалось открыть папку: {exc}")
+
+    def copy_logs_to_downloads() -> None:
+        """Скопировать TXT/CSV/SVG в Загрузки — удобно «скачать»."""
+        out = Path(str(dpg.get_value("out_dir") or "ant_train_out"))
+        downloads = Path.home() / "Downloads"
+        if not downloads.is_dir():
+            downloads = Path.home() / "Загрузки"
+        if not downloads.is_dir():
+            _set_status("папка Downloads/Загрузки не найдена")
+            return
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        dest = downloads / f"ant_train_logs_{stamp}"
+        dest.mkdir(parents=True, exist_ok=True)
+        copied = 0
+        for name in (
+            "train_log.txt",
+            "train_report.txt",
+            "train_log.csv",
+            "learning_curve.svg",
+            "summary.json",
+        ):
+            src = out / name
+            if src.is_file():
+                shutil.copy2(src, dest / name)
+                copied += 1
+        if copied == 0:
+            _set_status(f"нечего копировать из {out}")
+            return
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer", str(dest)])  # noqa: S603
+        except OSError:
+            pass
+        _set_status(f"скопировано {copied} файл(ов) → {dest}")
 
     def _tick() -> None:
         with lock:
@@ -230,17 +291,21 @@ def run_panel() -> int:
             dpg.add_button(label="Стоп", callback=lambda: stop_train(), width=80)
         with dpg.group(horizontal=True):
             dpg.add_button(label="Смотреть чекпоинт", callback=lambda: watch_best(), width=160)
+            dpg.add_button(label="График SVG", callback=lambda: open_curve(), width=110)
+        with dpg.group(horizontal=True):
+            dpg.add_button(label="Лог TXT", callback=lambda: open_log_txt(), width=100)
+            dpg.add_button(label="Папка логов", callback=lambda: open_out_folder(), width=120)
             dpg.add_button(
-                label="Открыть learning_curve.svg",
-                callback=lambda: open_curve(),
-                width=200,
+                label="Скачать в Загрузки",
+                callback=lambda: copy_logs_to_downloads(),
+                width=160,
             )
         dpg.add_spacer(height=10)
         dpg.add_text("Статус:")
         dpg.add_text(state["status"], tag="status_label", wrap=500)
         dpg.add_text(
-            "Live viewer открывает MuJoCo каждые N updates — закройте окно, "
-            "чтобы продолжить обучение.",
+            "Логи: ant_train_out/train_log.txt и train_report.txt. "
+            "Live viewer — закройте окно MuJoCo, чтобы продолжить обучение.",
             wrap=500,
         )
 
