@@ -70,6 +70,16 @@ class AntVectorEnv:
             c.send(("reset", int(s)))
         return np.stack(self._recv(), axis=0)
 
+    def reset_one(self, index: int, *, seed: int = 0) -> np.ndarray:
+        """Сброс одной среды (после terminal/truncated)."""
+        if not 0 <= index < self.n_envs:
+            raise IndexError(index)
+        self._conns[index].send(("reset", int(seed)))
+        tag, payload = self._conns[index].recv()
+        if tag == "error":
+            raise RuntimeError(str(payload))
+        return np.asarray(payload, dtype=np.float32)
+
     def step(self, actions: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[dict]]:
         for c, a in zip(self._conns, actions):
             c.send(("step", a))

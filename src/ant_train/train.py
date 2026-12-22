@@ -139,16 +139,22 @@ def train_ppo(
                 ep_returns += rewards
                 ep_lengths += 1
                 for i in range(N):
-                    if dones[i]:
-                        logger.log_episode(
-                            update=update,
-                            episode=global_ep,
-                            return_=float(ep_returns[i]),
-                            length=int(ep_lengths[i]),
-                        )
-                        global_ep += 1
-                        ep_returns[i] = 0.0
-                        ep_lengths[i] = 0
+                    if not dones[i]:
+                        continue
+                    logger.log_episode(
+                        update=update,
+                        episode=global_ep,
+                        return_=float(ep_returns[i]),
+                        length=int(ep_lengths[i]),
+                    )
+                    global_ep += 1
+                    ep_returns[i] = 0.0
+                    ep_lengths[i] = 0
+                    # Auto-reset: иначе после первого падения все «эпизоды» length=1.
+                    if use_vector:
+                        next_obs[i] = vec.reset_one(i, seed=cfg.seed + global_ep + i)  # type: ignore[union-attr]
+                    else:
+                        next_obs[0] = env.reset(seed=cfg.seed + global_ep)  # type: ignore[union-attr]
 
                 obs = np.asarray(next_obs, dtype=np.float32)
                 timesteps += N
