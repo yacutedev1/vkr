@@ -16,6 +16,20 @@ models/*.npz
 models/*.onnx
 !models/README.md
 *.log
+artifacts/*
+!artifacts/.gitkeep
+!artifacts/README.md
+!artifacts/stand_balance_gate_thresholds.json
+!artifacts/job_ppo_campaign.example.json
+!artifacts/job_gate_seed1.json
+!artifacts/ppo_stage2_campaign.json
+!artifacts/gate_report.json
+!artifacts/artifact_registry.json
+!artifacts/baseline_cpu.json
+!artifacts/warp_throughput.json
+!artifacts/warp_cpu_compare.json
+!artifacts/passport.json
+!artifacts/job_gate_only_last.json
 .coverage
 htmlcov/
 

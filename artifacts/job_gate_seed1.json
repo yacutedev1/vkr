@@ -1,0 +1,5 @@
+{
+  "kind": "gate_only",
+  "checkpoint": "artifacts/ppo_stand_balance_seed1.pt",
+  "artifacts_dir": "artifacts"
+}

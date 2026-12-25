@@ -1,0 +1,16 @@
+{
+  "kind": "g1_warp_cpu_compare",
+  "generated_at": "2026-12-25T09:12:09.829209+00:00",
+  "config": {
+    "steps": 60,
+    "seed": 0,
+    "njmax": 4096,
+    "nconmax": 512
+  },
+  "device": "cuda:0",
+  "metrics": {
+    "qpos_rmse": 6.415986958509896e-07,
+    "qpos_max_abs": 2.7870554495934563e-06,
+    "qpos_final_rmse": 1.1697749541066224e-06
+  }
+}

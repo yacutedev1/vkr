@@ -1,0 +1,119 @@
+{
+  "checkpoint": "C:\\Users\\Microbish\\Desktop\\g1-mujoco\\artifacts\\ppo_stand_balance_seed1.pt",
+  "overall_pass": true,
+  "checks": [
+    {
+      "name": "contract_dims",
+      "passed": true,
+      "detail": "obs=73 act=29 expected 73/29"
+    },
+    {
+      "name": "cpu_eval_stand",
+      "passed": true,
+      "detail": "mean_return=173.48 success=0.000 survival=1.000"
+    },
+    {
+      "name": "replay_nominal",
+      "passed": true,
+      "detail": "joint_qpos_rmse=0.0000e+00 max=0.02"
+    },
+    {
+      "name": "replay_identified",
+      "passed": true,
+      "detail": "joint_qpos_rmse=0.0000e+00 max=0.02"
+    },
+    {
+      "name": "ctrl_limits",
+      "passed": true,
+      "detail": "max_abs_ctrl=8.483 limit=10.0"
+    }
+  ],
+  "sysid": {
+    "status": "ok",
+    "updated_parameters": {
+      "damping_scale": 1.0,
+      "friction_scale": 1.0,
+      "actuator_gain_scale": 1.0
+    },
+    "message": "grid search over 3x3x3 scales on dof_damping, geom_friction slide, actuator_gainprm",
+    "nominal_joint_qpos_rmse": 0.0,
+    "identified_joint_qpos_rmse": 0.0
+  },
+  "cpu_eval": {
+    "episodes": 20,
+    "max_steps": 400,
+    "survival_steps": 200,
+    "mean_return": 173.48011871162598,
+    "success_rate": 0.0,
+    "survival_rate": 1.0,
+    "mean_episode_steps": 339.0,
+    "episode_returns": [
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626,
+      173.480118711626
+    ],
+    "episode_steps": [
+      339,
+      339,
+      339,
+      339,
+      339,
+      339,
+      339,
+      339,
+      339,
+      339,
+      339,
+      339,
+      339,
+      339,
+      339,
+      339,
+      339,
+      339,
+      339,
+      339
+    ],
+    "statuses": [
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen",
+      "fallen"
+    ],
+    "seed": 0
+  },
+  "generated_at": "2026-12-25T09:11:59.793090+00:00"
+}

@@ -1,0 +1,7 @@
+{
+  "kind": "ppo_train_seeds_gate",
+  "seeds": [0, 1, 2],
+  "total_env_steps": 50000,
+  "nworld": 16,
+  "artifacts_dir": "artifacts"
+}

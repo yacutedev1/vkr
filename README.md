@@ -328,6 +328,42 @@ python -m sim_runtime eval --robot ant --policy ant_train_out/ant_ppo.pt --steps
 python -m sim_runtime twin --robot ant --log roadmap_smoke_out/ant_twin/ant_smoke.npz
 ```
 
+## Бенчмарки этапов 0–1 (CPU / Warp)
+
+Пакет `g1_bench` пишет JSON в `artifacts/`:
+
+```bash
+pip install -e ".[dev,gpu]"
+python -m g1_bench all --repo-root .
+```
+
+Отдельно: `g1-bench cpu`, `g1-bench warp`, `g1-bench compare`, `g1-bench passport`.
+
+Для G1 на Warp нужны увеличенные буферы (`njmax=4096`, `nconmax=512`), иначе overflow NEFC на дефолтах. План ВКР G1+Warp: `docs/vkr-roadmap-g1.md`.
+
+## RL (этап 2): Warp + PPO
+
+```bash
+pip install -e ".[dev,gpu,rl]"
+python -m g1_rl train --steps 50000 --nworld 16 -o artifacts/ppo_stand_balance.pt
+python -m g1_rl train-seeds --seeds 0,1,2 --steps 50000
+python -m g1_rl eval-cpu artifacts/ppo_stand_balance_seed0.pt
+python -m g1_rl gate artifacts/ppo_stand_balance_seed0.pt -o artifacts/gate_report.json
+```
+
+Пороги CPU-eval и ворот: `artifacts/stand_balance_gate_thresholds.json`.
+
+Векторная среда: `g1_warp.StandBalanceVecEnv` (obs=73, act=29, без `xfrc`-assist).
+
+## Деплой (этап 5, stub)
+
+```bash
+python -m g1_deploy contract
+python -m g1_deploy run artifacts/ppo_stand_balance_seed2.pt -o artifacts/deploy_run.npz
+```
+
+Награда CPU/Warp синхронизирована через `g1_task.reward_shaping` (alive bonus, posture, штраф за `ctrl`).
+
 ## Проверка
 
 ```bash

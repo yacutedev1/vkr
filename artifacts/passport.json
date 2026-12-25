@@ -1,0 +1,33 @@
+{
+  "generated_at": "2026-12-25T09:12:06.298837+00:00",
+  "platform": {
+    "system": "Windows",
+    "release": "11",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 151 Stepping 2, GenuineIntel"
+  },
+  "python": {
+    "version": "3.14.2",
+    "executable": "C:\\Users\\Microbish\\Desktop\\g1-mujoco\\.venv\\Scripts\\python.exe"
+  },
+  "git": {
+    "head": "8e4b15d1037205e3ee211d13a85df62f7621dfb2",
+    "repo_root": "C:\\Users\\Microbish\\Desktop\\g1-mujoco"
+  },
+  "mujoco": {
+    "version": "4.2.0",
+    "scene_xml": "C:\\Users\\Microbish\\Desktop\\g1-mujoco\\src\\g1_assets\\scene_29dof.xml",
+    "nq": 36,
+    "nv": 35,
+    "nu": 29,
+    "nbody": 31,
+    "timestep": 0.002
+  },
+  "mujoco_warp": {
+    "installed": true,
+    "version": "4.2.0"
+  },
+  "gpu": {
+    "nvidia_smi": "NVIDIA GeForce RTX 4060, 610.88, 8188 MiB"
+  }
+}

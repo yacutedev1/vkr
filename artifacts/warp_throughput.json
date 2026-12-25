@@ -1,0 +1,124 @@
+{
+  "kind": "g1_warp_throughput",
+  "generated_at": "2026-12-25T09:12:37.973285+00:00",
+  "scene_xml": "C:\\Users\\Microbish\\Desktop\\g1-mujoco\\src\\g1_assets\\scene_29dof.xml",
+  "config": {
+    "nworlds": [
+      1,
+      8,
+      16,
+      32,
+      64
+    ],
+    "nstep": 150,
+    "njmax": 4096,
+    "nconmax": 512
+  },
+  "points": [
+    {
+      "nworld": 1,
+      "nstep": 150,
+      "exit_code": 0,
+      "metrics": {
+        "jit_duration": 2.343515499960631,
+        "run_time": 0.06273649900685996,
+        "steps_per_second": 2390.9526730778866,
+        "converged_worlds": 1,
+        "model_memory": 46582391,
+        "data_memory": 1187440,
+        "total_memory": 132120576,
+        "ncon_mean": 19.186666666666667,
+        "ncon_p95": 26.0,
+        "nefc_mean": 67.57333333333334,
+        "nefc_p95": 108.39999999999986,
+        "solver_niter_mean": 1.58,
+        "solver_niter_p95": 4.0
+      },
+      "stderr_tail": ""
+    },
+    {
+      "nworld": 8,
+      "nstep": 150,
+      "exit_code": 0,
+      "metrics": {
+        "jit_duration": 2.36953889997676,
+        "run_time": 0.07401960017159581,
+        "steps_per_second": 16211.92221003764,
+        "converged_worlds": 8,
+        "model_memory": 46582391,
+        "data_memory": 9499464,
+        "total_memory": 199229440,
+        "ncon_mean": 19.186666666666667,
+        "ncon_p95": 26.0,
+        "nefc_mean": 67.57333333333334,
+        "nefc_p95": 108.39999999999986,
+        "solver_niter_mean": 1.58,
+        "solver_niter_p95": 4.0
+      },
+      "stderr_tail": ""
+    },
+    {
+      "nworld": 16,
+      "nstep": 150,
+      "exit_code": 0,
+      "metrics": {
+        "jit_duration": 2.430709999985993,
+        "run_time": 0.07251940085552633,
+        "steps_per_second": 33094.59222893054,
+        "converged_worlds": 16,
+        "model_memory": 46582391,
+        "data_memory": 18998920,
+        "total_memory": 266338304,
+        "ncon_mean": 19.186666666666667,
+        "ncon_p95": 26.0,
+        "nefc_mean": 67.57333333333334,
+        "nefc_p95": 108.39999999999986,
+        "solver_niter_mean": 1.58,
+        "solver_niter_p95": 4.0
+      },
+      "stderr_tail": ""
+    },
+    {
+      "nworld": 32,
+      "nstep": 150,
+      "exit_code": 0,
+      "metrics": {
+        "jit_duration": 2.325505399960093,
+        "run_time": 0.07435289933346212,
+        "steps_per_second": 64556.99835554074,
+        "converged_worlds": 32,
+        "model_memory": 46582391,
+        "data_memory": 37997832,
+        "total_memory": 434110464,
+        "ncon_mean": 19.186666666666667,
+        "ncon_p95": 26.0,
+        "nefc_mean": 67.57333333333334,
+        "nefc_p95": 108.39999999999986,
+        "solver_niter_mean": 1.58,
+        "solver_niter_p95": 4.0
+      },
+      "stderr_tail": ""
+    },
+    {
+      "nworld": 64,
+      "nstep": 150,
+      "exit_code": 0,
+      "metrics": {
+        "jit_duration": 2.327118600020185,
+        "run_time": 0.08084119984414428,
+        "steps_per_second": 118751.32999643836,
+        "converged_worlds": 64,
+        "model_memory": 46582391,
+        "data_memory": 75995656,
+        "total_memory": 635437056,
+        "ncon_mean": 19.186666666666667,
+        "ncon_p95": 26.0,
+        "nefc_mean": 67.57333333333334,
+        "nefc_p95": 108.39999999999986,
+        "solver_niter_mean": 1.58,
+        "solver_niter_p95": 4.0
+      },
+      "stderr_tail": ""
+    }
+  ]
+}

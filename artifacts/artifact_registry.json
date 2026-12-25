@@ -1,0 +1,12 @@
+{
+  "kind": "g1_artifact_registry",
+  "entries": [
+    {
+      "job": "gate_only",
+      "checkpoint": "C:\\Users\\Microbish\\Desktop\\g1-mujoco\\artifacts\\ppo_stand_balance_seed1.pt",
+      "gate_report": "C:\\Users\\Microbish\\Desktop\\g1-mujoco\\artifacts\\gate_report.json",
+      "overall_gate_pass": true,
+      "registered_at": "2026-12-25T09:11:59.793981+00:00"
+    }
+  ]
+}

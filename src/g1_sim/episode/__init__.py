@@ -141,7 +141,7 @@ def run_episode(
         qpos_rows.append(np.array(data.qpos, dtype=float, copy=True))
         qvel_rows.append(np.array(data.qvel, dtype=float, copy=True))
         if task is not None:
-            rewards.append(float(task.reward(data)))
+            rewards.append(float(task.reward(data, ctrl=action.ctrl)))
         else:
             rewards.append(0.0)
         step_index += 1

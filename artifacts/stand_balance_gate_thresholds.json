@@ -1,0 +1,28 @@
+{
+  "version": "v1",
+  "task": "stand_balance",
+  "documented_at": "2026-12-25",
+  "notes": "Пороги до прогонов. success: 400 шагов без падения. survival: >= survival_steps перед падением (промежуточный критерий этапа 2).",
+  "stage2_cpu_eval": {
+    "episodes_per_seed": 20,
+    "max_episode_steps": 400,
+    "survival_steps": 200,
+    "min_mean_episode_return": 40.0,
+    "min_success_rate": 0.15,
+    "min_survival_rate": 0.8
+  },
+  "stage3_replay": {
+    "nominal_max_joint_qpos_rmse": 0.02,
+    "identified_max_joint_qpos_rmse": 0.02
+  },
+  "stage3_sysid": {
+    "require_identified_le_nominal": false
+  },
+  "ctrl_limits": {
+    "max_abs_ctrl": 10.0
+  },
+  "contract": {
+    "observation_dim": 73,
+    "action_dim": 29
+  }
+}

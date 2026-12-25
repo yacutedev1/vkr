@@ -160,10 +160,11 @@ def test_demo_compare_replay_summary(tmp_path: Path):
     assert load_run(log).n_steps == 4
 
 
-def test_sysid_stub_not_implemented():
+def test_sysid_grid_returns_measured_rmse():
     model, recorded = _record_short()
-    result = identify_parameters(SysIdRequest(run=recorded, parameter_names=("mass",)))
-    assert result.status == "not_implemented"
-    assert result.updated_parameters == {}
-    assert "stub" in result.message.lower() or "not" in result.message.lower()
+    result = identify_parameters(SysIdRequest(run=recorded))
+    assert result.status == "ok"
+    assert "damping_scale" in result.updated_parameters
+    assert result.nominal_joint_qpos_rmse >= 0.0
+    assert result.identified_joint_qpos_rmse >= 0.0
     assert "status" in result.to_dict()

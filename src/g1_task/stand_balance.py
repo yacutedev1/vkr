@@ -15,6 +15,7 @@ import mujoco
 import numpy as np
 
 from .contract import Action, Observation, TaskContract
+from .reward_shaping import StandBalanceRewardConfig, reward_from_kinematics
 
 PELVIC_BODY = "pelvis"
 DEFAULT_FALL_HEIGHT = 0.45
@@ -64,6 +65,7 @@ class StandBalance:
         target_height: float = DEFAULT_TARGET_HEIGHT,
         ang_vel_scale: float = DEFAULT_ANG_VEL_SCALE,
         height_scale: float = DEFAULT_HEIGHT_SCALE,
+        reward_config: StandBalanceRewardConfig | None = None,
         contract: TaskContract | None = None,
     ) -> None:
         if fall_height < 0:
@@ -82,6 +84,15 @@ class StandBalance:
         self.target_height = float(target_height)
         self.ang_vel_scale = float(ang_vel_scale)
         self.height_scale = float(height_scale)
+        self.reward_config = reward_config if reward_config is not None else StandBalanceRewardConfig(
+            target_height=self.target_height,
+            height_scale=self.height_scale,
+            ang_vel_scale=self.ang_vel_scale,
+        )
+        self._joint_qpos_ref = np.array(
+            [model.qpos0[s.qpos_adr] for s in self.contract.slots],
+            dtype=float,
+        )
 
         body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, PELVIC_BODY)
         if body_id < 0:
@@ -121,11 +132,20 @@ class StandBalance:
     def fallen(self, data: mujoco.MjData) -> bool:
         return self.height(data) < self.fall_height or self.upright(data) < self.fall_upright
 
-    def reward(self, data: mujoco.MjData) -> float:
-        upright = self.upright(data)
-        height_term = float(np.clip(self.height(data) / self.target_height, 0.0, 1.0))
-        ang = float(np.linalg.norm(self.base_ang_vel(data)))
-        return upright + self.height_scale * height_term - self.ang_vel_scale * ang
+    def reward(self, data: mujoco.MjData, *, ctrl: np.ndarray | None = None) -> float:
+        joint_qpos = np.array([data.qpos[s.qpos_adr] for s in self.contract.slots], dtype=float)
+        return float(
+            reward_from_kinematics(
+                upright=self.upright(data),
+                height=self.height(data),
+                ang_vel_norm=float(np.linalg.norm(self.base_ang_vel(data))),
+                fallen=self.fallen(data),
+                ctrl=ctrl if ctrl is not None else np.array(data.ctrl, dtype=float),
+                joint_qpos=joint_qpos,
+                joint_qpos_ref=self._joint_qpos_ref,
+                cfg=self.reward_config,
+            )
+        )
 
     def done(
         self,
