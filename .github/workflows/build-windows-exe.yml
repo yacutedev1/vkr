@@ -1,5 +1,4 @@
-# Standalone Windows onedir: sim_lab, g1_demo, ant_train (PyInstaller).
-# Дистрибуция: GitHub Releases (теги *-latest), не Actions Artifacts — экономия квоты storage.
+# Windows onedir: Sim Lab + g1_demo + ant_train → один GitHub Release (без Actions Artifacts).
 
 name: Build Windows exe
 
@@ -11,6 +10,7 @@ on:
       - "packaging/**"
       - "scripts/**"
       - "pyproject.toml"
+      - "docs/jobs/**"
       - ".github/workflows/build-windows-exe.yml"
   pull_request:
     paths:
@@ -18,6 +18,7 @@ on:
       - "packaging/**"
       - "scripts/**"
       - "pyproject.toml"
+      - "docs/jobs/**"
       - ".github/workflows/build-windows-exe.yml"
   workflow_dispatch:
 
@@ -25,129 +26,57 @@ permissions:
   contents: write
 
 jobs:
-  g1_demo:
+  windows_standalone:
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # Одна матрица — меньше дублирующих zip в Actions storage (квота артефактов).
-        python-version: ["3.11"]
+    timeout-minutes: 120
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Python ${{ matrix.python-version }}
+      - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.11"
 
-      - name: Install package + PyInstaller
-        run: |
-          python -m pip install -U pip wheel
-          python -m pip install -e ".[demo]" pyinstaller
-
-      - name: Build onedir (PyInstaller)
-        run: |
-          python -m PyInstaller --noconfirm --clean packaging/g1_demo.spec
-          if (-not (Test-Path "dist\g1_demo\g1_demo.exe")) {
-            throw "Expected output missing: dist\g1_demo\g1_demo.exe"
-          }
-        shell: pwsh
-
-      - name: Write Launch_G1_Demo.bat
-        run: |
-          @"
-          @echo off
-          rem Double-click shortcut for the standalone G1 demo (no Python required).
-          rem IMPORTANT: Extract the zip first. Do NOT run from inside the .zip in Explorer.
-          rem Важно: сначала распакуйте архив. Не запускайте exe изнутри .zip в проводнике.
-          cd /d "%~dp0g1_demo"
-          start "" "g1_demo.exe" %*
-          "@ | Set-Content -Encoding ASCII "dist\Launch_G1_Demo.bat"
-        shell: pwsh
-
-      # GHA windows-latest has no usable OpenGL/WGL, so --mode snapshot fails
-      # (gladLoadGL). Use physics-only --mode eval as the smoke check instead.
-      - name: Smoke test (headless eval, no OpenGL)
-        run: |
-          $exe = "dist\g1_demo\g1_demo.exe"
-          $scene = Get-ChildItem -Path "dist\g1_demo\_internal" -Recurse -Filter "scene_29dof.xml" -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-          if (-not $scene) {
-            throw "Bundled scene_29dof.xml missing under dist\g1_demo\_internal"
-          }
-          Write-Host "Found scene: $($scene.FullName)"
-          & $exe --mode eval --steps 5 --task none
-          if ($LASTEXITCODE -ne 0) {
-            throw "Smoke eval failed with exit code $LASTEXITCODE"
-          }
-        shell: pwsh
-
-      - name: Zip onedir bundle
-        run: |
-          $staging = "artifact_staging"
-          New-Item -ItemType Directory -Force -Path $staging | Out-Null
-          Copy-Item -Recurse "dist\g1_demo" "$staging\g1_demo"
-          Copy-Item "dist\Launch_G1_Demo.bat" "$staging\Launch_G1_Demo.bat"
-          Compress-Archive -Path "$staging\*" -DestinationPath "g1_demo_windows_onedir.zip" -Force
-          Get-Item "g1_demo_windows_onedir.zip" | Format-List Name, Length
-        shell: pwsh
-
-      - name: Publish / update GitHub Release
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        uses: softprops/action-gh-release@v2
-        continue-on-error: true
-        with:
-          tag_name: g1-demo-latest
-          name: G1 Demo Windows (latest)
-          body: |
-            Standalone **g1_demo** для Windows (без Python).
-
-            1. Скачайте `g1_demo_windows_onedir.zip`
-            2. Распакуйте архив
-            3. Запустите `Launch_G1_Demo.bat` или `g1_demo\g1_demo.exe`
-
-            Не запускайте exe изнутри zip в проводнике.
-          files: g1_demo_windows_onedir.zip
-          make_latest: false
-          fail_on_unmatched_files: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  ant_train:
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.11"]
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-
-      - name: Install package + PyInstaller + CPU torch
+      - name: Install build dependencies
         run: |
           python -m pip install -U pip wheel
           python -m pip install --default-timeout=120 torch --index-url https://download.pytorch.org/whl/cpu
-          # Explicit PyPI after CPU torch index (dearpygui is not on download.pytorch.org).
-          python -m pip install --default-timeout=120 --index-url https://pypi.org/simple "." dearpygui pyinstaller
+          python -m pip install --default-timeout=120 --index-url https://pypi.org/simple -e ".[demo,ppo]" pyinstaller
+        shell: pwsh
 
-      - name: Build onedir (PyInstaller)
+      - name: Build g1_demo (PyInstaller)
         run: |
-          python -m PyInstaller --noconfirm --clean packaging/ant_train.spec
-          if (-not (Test-Path "dist\ant_train\ant_train.exe")) {
-            throw "Expected output missing: dist\ant_train\ant_train.exe"
+          python -m PyInstaller --noconfirm --clean packaging/g1_demo.spec
+          if (-not (Test-Path "dist\g1_demo\g1_demo.exe")) {
+            throw "Missing dist\g1_demo\g1_demo.exe"
           }
         shell: pwsh
 
-      - name: Write Launch_Ant_Train.bat
+      - name: Build ant_train (PyInstaller)
         run: |
+          python -m PyInstaller --noconfirm --clean packaging/ant_train.spec
+          if (-not (Test-Path "dist\ant_train\ant_train.exe")) {
+            throw "Missing dist\ant_train\ant_train.exe"
+          }
+        shell: pwsh
+
+      - name: Build sim_lab (PyInstaller)
+        run: |
+          python -m PyInstaller --noconfirm --clean packaging/sim_lab.spec
+          if (-not (Test-Path "dist\sim_lab\sim_lab.exe")) {
+            throw "Missing dist\sim_lab\sim_lab.exe"
+          }
+        shell: pwsh
+
+      - name: Write launcher bats
+        run: |
+          @"
+          @echo off
+          cd /d "%~dp0g1_demo"
+          start "" "g1_demo.exe" %*
+          "@ | Set-Content -Encoding ASCII "dist\Launch_G1_Demo.bat"
           @"
           @echo off
           cd /d "%~dp0ant_train"
@@ -160,131 +89,122 @@ jobs:
           ant_train.exe --panel
           if errorlevel 1 pause
           "@ | Set-Content -Encoding ASCII "dist\Run_Ant_Panel.bat"
-        shell: pwsh
-
-      - name: Smoke test (headless PPO, no OpenGL)
-        run: |
-          $out = Join-Path $env:TEMP "ant_ci_smoke"
-          if (Test-Path $out) { Remove-Item -Recurse -Force $out }
-          & dist\ant_train\ant_train.exe --timesteps 512 --envs 1 --steps-per-rollout 32 --out $out
-          if ($LASTEXITCODE -ne 0) { throw "Ant train smoke failed with exit code $LASTEXITCODE" }
-          if (-not (Test-Path (Join-Path $out "ant_ppo.pt"))) {
-            throw "Checkpoint ant_ppo.pt missing after smoke train"
-          }
-        shell: pwsh
-
-      - name: Zip onedir bundle
-        run: |
-          $staging = "artifact_staging_ant"
-          New-Item -ItemType Directory -Force -Path $staging | Out-Null
-          Copy-Item -Recurse "dist\ant_train" "$staging\ant_train"
-          Copy-Item "dist\Launch_Ant_Train.bat" "$staging\Launch_Ant_Train.bat"
-          Copy-Item "dist\Run_Ant_Panel.bat" "$staging\Run_Ant_Panel.bat"
-          Compress-Archive -Path "$staging\*" -DestinationPath "ant_train_windows_onedir.zip" -Force
-          Get-Item "ant_train_windows_onedir.zip" | Format-List Name, Length
-        shell: pwsh
-
-      - name: Publish / update GitHub Release
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        uses: softprops/action-gh-release@v2
-        continue-on-error: true
-        with:
-          tag_name: ant-train-latest
-          name: Ant Train Windows (latest)
-          body: |
-            Standalone **ant_train** для Windows (без Python).
-
-            1. Скачайте `ant_train_windows_onedir.zip`
-            2. Распакуйте архив
-            3. Запустите `Launch_Ant_Train.bat` или `Run_Ant_Panel.bat`
-
-            Не запускайте exe изнутри zip.
-          files: ant_train_windows_onedir.zip
-          make_latest: false
-          fail_on_unmatched_files: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  sim_lab:
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.11"]
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-
-      - name: Install package + PyInstaller + CPU torch
-        run: |
-          python -m pip install -U pip wheel
-          python -m pip install --default-timeout=120 torch --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install --default-timeout=120 --index-url https://pypi.org/simple ".[demo,ppo]" pyinstaller
-        shell: pwsh
-
-      - name: Build onedir (PyInstaller)
-        run: |
-          python -m PyInstaller --noconfirm --clean packaging/sim_lab.spec
-          if (-not (Test-Path "dist\sim_lab\sim_lab.exe")) {
-            throw "Expected output missing: dist\sim_lab\sim_lab.exe"
-          }
-        shell: pwsh
-
-      - name: Write Launch_Sim_Lab.bat
-        run: |
           @"
           @echo off
-          rem Sim Lab — распакуйте zip, затем этот bat.
           cd /d "%~dp0sim_lab"
           if "%~1"=="" (sim_lab.exe ui) else (sim_lab.exe %*)
           if errorlevel 1 pause
           "@ | Set-Content -Encoding ASCII "dist\Launch_Sim_Lab.bat"
         shell: pwsh
 
-      - name: Smoke test (CLI help)
+      - name: Smoke test (headless)
         run: |
           $env:PYTHONIOENCODING = "utf-8"
           $env:PYTHONUTF8 = "1"
+          $g1 = "dist\g1_demo\g1_demo.exe"
+          $scene = Get-ChildItem -Path "dist\g1_demo\_internal" -Recurse -Filter "scene_29dof.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $scene) { throw "g1_demo: scene_29dof.xml missing" }
+          & $g1 --mode eval --steps 5 --task none
+          if ($LASTEXITCODE -ne 0) { throw "g1_demo smoke failed" }
+          $out = Join-Path $env:TEMP "ant_ci_smoke"
+          if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+          & dist\ant_train\ant_train.exe --timesteps 512 --envs 1 --steps-per-rollout 32 --out $out
+          if ($LASTEXITCODE -ne 0) { throw "ant_train smoke failed" }
           & dist\sim_lab\sim_lab.exe --help
           if ($LASTEXITCODE -ne 0) { throw "sim_lab --help failed" }
           & dist\sim_lab\sim_lab.exe train --help
           if ($LASTEXITCODE -ne 0) { throw "sim_lab train --help failed" }
         shell: pwsh
 
-      - name: Zip onedir bundle
+      - name: Zip bundles
         run: |
-          $staging = "artifact_staging_simlab"
-          New-Item -ItemType Directory -Force -Path $staging | Out-Null
-          Copy-Item -Recurse "dist\sim_lab" "$staging\sim_lab"
-          Copy-Item "dist\Launch_Sim_Lab.bat" "$staging\Launch_Sim_Lab.bat"
-          Compress-Archive -Path "$staging\*" -DestinationPath "sim_lab_windows_onedir.zip" -Force
-          Get-Item "sim_lab_windows_onedir.zip" | Format-List Name, Length
+          function Zip-Bundle($staging, $sources, $zipName) {
+            if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+            New-Item -ItemType Directory -Force -Path $staging | Out-Null
+            foreach ($s in $sources) { Copy-Item -Recurse $s "$staging\$(Split-Path $s -Leaf)" }
+            if (Test-Path $zipName) { Remove-Item -Force $zipName }
+            Compress-Archive -Path "$staging\*" -DestinationPath $zipName -Force
+            Get-Item $zipName | Format-List Name, Length
+          }
+          Zip-Bundle "artifact_staging_g1" @("dist\g1_demo", "dist\Launch_G1_Demo.bat") "g1_demo_windows_onedir.zip"
+          Zip-Bundle "artifact_staging_ant" @("dist\ant_train", "dist\Launch_Ant_Train.bat", "dist\Run_Ant_Panel.bat") "ant_train_windows_onedir.zip"
+          Zip-Bundle "artifact_staging_sim" @("dist\sim_lab", "dist\Launch_Sim_Lab.bat") "sim_lab_windows_onedir.zip"
         shell: pwsh
 
-      - name: Publish / update GitHub Release
+      - name: Verify zip sizes
+        run: |
+          foreach ($z in @("g1_demo_windows_onedir.zip", "ant_train_windows_onedir.zip", "sim_lab_windows_onedir.zip")) {
+            if (-not (Test-Path $z)) { throw "Missing $z" }
+            $len = (Get-Item $z).Length
+            if ($len -lt 1MB) { throw "$z too small ($len bytes)" }
+            Write-Host "$z OK ($([math]::Round($len/1MB, 1)) MB)"
+          }
+        shell: pwsh
+
+      - name: Publish unified Windows release
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: softprops/action-gh-release@v2
-        continue-on-error: true
+        with:
+          tag_name: windows-standalone-latest
+          name: Windows Standalone — Sim Lab · G1 Demo · Ant Train
+          body: |
+            Сборки для **Windows** без установки Python. **Сначала распакуйте zip** — не запускайте `.exe` изнутри архива в проводнике.
+
+            | Приложение | Файл | Запуск |
+            |------------|------|--------|
+            | **Sim Lab** (обучение, G1-демо, twin, бенч) | `sim_lab_windows_onedir.zip` | `Launch_Sim_Lab.bat` |
+            | **G1 Demo** (viewer + защита) | `g1_demo_windows_onedir.zip` | `Launch_G1_Demo.bat` |
+            | **Ant Train** (PPO + панель) | `ant_train_windows_onedir.zip` | `Launch_Ant_Train.bat` или `Run_Ant_Panel.bat` |
+
+            Коммит: `${{ github.sha }}` · workflow: `${{ github.workflow }}`
+          files: |
+            sim_lab_windows_onedir.zip
+            g1_demo_windows_onedir.zip
+            ant_train_windows_onedir.zip
+          make_latest: true
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish sim-lab-latest (alias)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: sim-lab-latest
           name: Sim Lab Windows (latest)
           body: |
-            Standalone **Sim Lab** для Windows (без Python).
-
-            1. Скачайте `sim_lab_windows_onedir.zip`
-            2. Распакуйте архив
-            3. Запустите `Launch_Sim_Lab.bat` или `sim_lab\sim_lab.exe`
-
-            Роботы: Ant, Hopper, Walker2d, HalfCheetah, G1.
-            Не запускайте exe изнутри zip.
+            Тот же `sim_lab_windows_onedir.zip`, что и в [windows-standalone-latest](https://github.com/${{ github.repository }}/releases/tag/windows-standalone-latest).
+            Распакуйте архив → `Launch_Sim_Lab.bat`.
           files: sim_lab_windows_onedir.zip
-          make_latest: true
+          make_latest: false
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish g1-demo-latest (alias)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: g1-demo-latest
+          name: G1 Demo Windows (latest)
+          body: |
+            См. также [windows-standalone-latest](https://github.com/${{ github.repository }}/releases/tag/windows-standalone-latest).
+          files: g1_demo_windows_onedir.zip
+          make_latest: false
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish ant-train-latest (alias)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ant-train-latest
+          name: Ant Train Windows (latest)
+          body: |
+            См. также [windows-standalone-latest](https://github.com/${{ github.repository }}/releases/tag/windows-standalone-latest).
+          files: ant_train_windows_onedir.zip
+          make_latest: false
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

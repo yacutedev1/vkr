@@ -112,13 +112,11 @@ powershell -ExecutionPolicy Bypass -File scripts\build_windows_exe.ps1
 
 Workflow `.github/workflows/build-windows-exe.yml` собирает Windows onedir на `windows-latest` (Python 3.11) при push в `main` / PR и по **Run workflow** (`workflow_dispatch`). Zip публикуются в **Releases**, не в Actions Artifacts (экономия квоты storage).
 
-| Сборка | Release |
-|---|---|
-| Sim Lab | [sim-lab-latest](https://github.com/yacutedev1/vkr/releases/tag/sim-lab-latest) |
-| g1_demo | [g1-demo-latest](https://github.com/yacutedev1/vkr/releases/tag/g1-demo-latest) |
-| ant_train | [ant-train-latest](https://github.com/yacutedev1/vkr/releases/tag/ant-train-latest) |
+**Один релиз со всеми zip:** [windows-standalone-latest](https://github.com/yacutedev1/vkr/releases/tag/windows-standalone-latest) (Sim Lab + G1 Demo + Ant Train).
 
-Скачайте zip со страницы релиза, распакуйте, запустите соответствующий `.bat` или `.exe`.
+Отдельные теги-алиасы: [sim-lab-latest](https://github.com/yacutedev1/vkr/releases/tag/sim-lab-latest), [g1-demo-latest](https://github.com/yacutedev1/vkr/releases/tag/g1-demo-latest), [ant-train-latest](https://github.com/yacutedev1/vkr/releases/tag/ant-train-latest).
+
+Скачайте zip, **распакуйте**, запустите `Launch_Sim_Lab.bat` / `Launch_G1_Demo.bat` / `Launch_Ant_Train.bat`.
 
 Smoke после сборки:
 

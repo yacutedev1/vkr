@@ -29,6 +29,7 @@ datas += collect_data_files("ant_assets")
 datas += collect_data_files("loco_assets")
 datas += collect_data_files("g1_assets")
 datas += collect_data_files("g1_demo")
+datas.append((str(REPO_ROOT / "docs" / "jobs"), "docs/jobs"))
 
 try:
     ort_datas, ort_bins, ort_hidden = collect_all("onnxruntime")

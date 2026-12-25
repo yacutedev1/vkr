@@ -18,6 +18,30 @@ G1Task = Literal["stand_balance", "avoid_obstacles"]
 
 APP_NAME = "Sim Lab"
 APP_VERSION = "0.5.0"
+RELEASES_URL = "https://github.com/yacutedev1/vkr/releases/tag/windows-standalone-latest"
+SIM_LAB_RELEASE_URL = "https://github.com/yacutedev1/vkr/releases/tag/sim-lab-latest"
+
+
+def resolve_bundled_path(relative: str | Path) -> Path:
+    """Файл из репозитория или из PyInstaller ``_MEIPASS``."""
+    rel = Path(relative)
+    candidates: list[Path] = []
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(Path(meipass))
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.extend([exe_dir, exe_dir.parent])
+    candidates.append(Path.cwd())
+    for base in candidates:
+        hit = base / rel
+        if hit.is_file() or hit.is_dir():
+            return hit
+    return Path.cwd() / rel
+
+
+def default_job_manifest_path() -> Path:
+    return resolve_bundled_path("docs/jobs/roadmap_smoke.json")
 
 
 @dataclass
@@ -51,8 +75,10 @@ def product_info() -> dict[str, Any]:
     info: dict[str, Any] = {
         "app": APP_NAME,
         "version": APP_VERSION,
+        "releases": RELEASES_URL,
         "python": sys.version.split()[0],
         "platform": sys.platform,
+        "frozen": bool(getattr(sys, "frozen", False)),
     }
     try:
         import mujoco
@@ -391,7 +417,10 @@ def run_bench_quick(robot: RobotId, *, steps: int = 80) -> str:
 def run_job_manifest(manifest: Path | str) -> str:
     from g1_orchestrate import load_manifest, run_job
 
-    result = run_job(load_manifest(Path(manifest)))
+    path = Path(manifest)
+    if not path.is_file():
+        path = resolve_bundled_path(manifest)
+    result = run_job(load_manifest(path))
     return f"job {result.mode} wall={result.wall_seconds:.2f}s -> {result.out_dir}"
 
 

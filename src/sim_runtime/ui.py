@@ -25,6 +25,7 @@ from sim_runtime.lab import (
     TrainRequest,
     build_reports,
     checkpoint_path,
+    default_job_manifest_path,
     default_out_dir,
     defense_train_request,
     full_train_request,
@@ -33,6 +34,8 @@ from sim_runtime.lab import (
     open_path_os,
     product_info,
     quick_train_request,
+    RELEASES_URL,
+    SIM_LAB_RELEASE_URL,
     read_return_series,
     read_train_curves,
     resolve_watch_checkpoint,
@@ -1722,7 +1725,7 @@ def run_ui() -> int:
                 with dpg.group(horizontal=True):
                     dpg.add_input_text(
                         label="manifest",
-                        default_value="docs/jobs/roadmap_smoke.json",
+                        default_value=str(default_job_manifest_path()),
                         tag="job_manifest",
                         width=360,
                     )
@@ -1744,11 +1747,18 @@ def run_ui() -> int:
                 dpg.add_text("С чего начать (защита / демо)", bullet=False)
                 dpg.add_text(
                     "1) Выберите робота: Ant, Hopper, Walker2d, HalfCheetah или G1.\n"
-                    "2) Настройки → политика (.pt / .py) или с нуля → «Обучить».\n"
-                    "3) Смотрите графики; удачные итерации → «Сохранить в models/».\n"
-                    "4) «Продолжить с итерации» подставляет .pt в resume (не молча).\n"
-                    "5) Loco-роботы: главная метрика — дистанция X. G1 демо: stand.\n"
-                    "6) Python act(obs) — смотреть/оценить; дообучение только из .pt.",
+                    "2) Обучение: пресет «Быстрый тест» или «Для защиты» → «Обучить».\n"
+                    "3) Вкладка G1 демо: политика stand/walk/чекпоинт, Save/Replay NPZ.\n"
+                    "4) Модели: «Сохранить в models/» · «Продолжить с итерации» (.pt resume).\n"
+                    "5) Оценка / twin — вкладки «Оценка» и «Twin»; бенч — «Бенч / Jobs».\n"
+                    "6) Сборка .exe: распакуйте zip целиком; запускайте Launch_Sim_Lab.bat.",
+                    wrap=720,
+                )
+                dpg.add_separator()
+                dpg.add_text("Обновления и скачивание")
+                dpg.add_text(
+                    f"Все Windows-сборки (Sim Lab, G1 Demo, Ant Train):\n{RELEASES_URL}\n"
+                    f"Только Sim Lab:\n{SIM_LAB_RELEASE_URL}",
                     wrap=720,
                 )
                 dpg.add_separator()
