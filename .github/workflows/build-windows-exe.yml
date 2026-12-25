@@ -1,5 +1,5 @@
 # Standalone Windows onedir: sim_lab, g1_demo, ant_train (PyInstaller).
-# Artifacts: sim_lab / g1_demo / ant_train windows_onedir.zip
+# Дистрибуция: GitHub Releases (теги *-latest), не Actions Artifacts — экономия квоты storage.
 
 name: Build Windows exe
 
@@ -94,14 +94,26 @@ jobs:
           Get-Item "g1_demo_windows_onedir.zip" | Format-List Name, Length
         shell: pwsh
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish / update GitHub Release
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
         continue-on-error: true
         with:
-          name: g1_demo_windows_onedir-py${{ matrix.python-version }}
-          path: g1_demo_windows_onedir.zip
-          if-no-files-found: error
-          retention-days: 7
+          tag_name: g1-demo-latest
+          name: G1 Demo Windows (latest)
+          body: |
+            Standalone **g1_demo** для Windows (без Python).
+
+            1. Скачайте `g1_demo_windows_onedir.zip`
+            2. Распакуйте архив
+            3. Запустите `Launch_G1_Demo.bat` или `g1_demo\g1_demo.exe`
+
+            Не запускайте exe изнутри zip в проводнике.
+          files: g1_demo_windows_onedir.zip
+          make_latest: false
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   ant_train:
     runs-on: windows-latest
@@ -172,14 +184,26 @@ jobs:
           Get-Item "ant_train_windows_onedir.zip" | Format-List Name, Length
         shell: pwsh
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish / update GitHub Release
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
         continue-on-error: true
         with:
-          name: ant_train_windows_onedir-py${{ matrix.python-version }}
-          path: ant_train_windows_onedir.zip
-          if-no-files-found: error
-          retention-days: 7
+          tag_name: ant-train-latest
+          name: Ant Train Windows (latest)
+          body: |
+            Standalone **ant_train** для Windows (без Python).
+
+            1. Скачайте `ant_train_windows_onedir.zip`
+            2. Распакуйте архив
+            3. Запустите `Launch_Ant_Train.bat` или `Run_Ant_Panel.bat`
+
+            Не запускайте exe изнутри zip.
+          files: ant_train_windows_onedir.zip
+          make_latest: false
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   sim_lab:
     runs-on: windows-latest
@@ -243,18 +267,6 @@ jobs:
           Get-Item "sim_lab_windows_onedir.zip" | Format-List Name, Length
         shell: pwsh
 
-      # Actions artifact storage может быть исчерпан — см. continue-on-error.
-      # Релиз ниже кладёт zip в GitHub Releases (отдельная квота), без download-artifact.
-      - name: Upload artifact
-        id: upload_artifact
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: sim_lab_windows_onedir-py${{ matrix.python-version }}
-          path: sim_lab_windows_onedir.zip
-          if-no-files-found: error
-          retention-days: 7
-
       - name: Publish / update GitHub Release
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: softprops/action-gh-release@v2
@@ -271,8 +283,6 @@ jobs:
 
             Роботы: Ant, Hopper, Walker2d, HalfCheetah, G1.
             Не запускайте exe изнутри zip.
-
-            Если Actions Artifacts пусты: этот Release обновляется прямо со сборочного runner.
           files: sim_lab_windows_onedir.zip
           make_latest: true
           fail_on_unmatched_files: true

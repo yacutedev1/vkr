@@ -108,15 +108,17 @@ powershell -ExecutionPolicy Bypass -File scripts\build_windows_exe.ps1
 
 Раздать коллегам: заархивировать папку `dist\g1_demo` (+ опционально `Launch_G1_Demo.bat`), передать zip. **Обязательно распаковать** архив, затем запустить `g1_demo.exe` или ярлык — не открывать exe изнутри zip в проводнике (MuJoCo не увидит XML/meshes). Python / pip / venv не нужны. Размер бандла большой (~100+ MB) — нормально. Каталог `dist/` в git не коммитится.
 
-##### Скачать готовый zip из GitHub Actions
+##### Скачать готовый zip (GitHub Releases)
 
-Workflow `.github/workflows/build-windows-exe.yml` собирает Windows onedir на `windows-latest` (Python 3.11 и 3.12) при push в `main` / PR (пути `src/**`, `packaging/**`, `scripts/**`, `pyproject.toml`, сам workflow) и по кнопке **Run workflow** (`workflow_dispatch`).
+Workflow `.github/workflows/build-windows-exe.yml` собирает Windows onedir на `windows-latest` (Python 3.11) при push в `main` / PR и по **Run workflow** (`workflow_dispatch`). Zip публикуются в **Releases**, не в Actions Artifacts (экономия квоты storage).
 
-1. Откройте **Actions** → workflow **Build Windows exe** → нужный run.
-2. Внизу страницы run — **Artifacts**: `g1_demo_windows_onedir-py3.11` / `…-py3.12`, `ant_train_windows_onedir-py3.11` / `…-py3.12`.
-3. Скачайте, распакуйте zip, запустите `g1_demo\g1_demo.exe`, `Launch_G1_Demo.bat`, или `ant_train\ant_train.exe` / `Launch_Ant_Train.bat`.
+| Сборка | Release |
+|---|---|
+| Sim Lab | [sim-lab-latest](https://github.com/yacutedev1/vkr/releases/tag/sim-lab-latest) |
+| g1_demo | [g1-demo-latest](https://github.com/yacutedev1/vkr/releases/tag/g1-demo-latest) |
+| ant_train | [ant-train-latest](https://github.com/yacutedev1/vkr/releases/tag/ant-train-latest) |
 
-Артефакты хранятся ограниченное время (сейчас 30 дней); для постоянной раздачи лучше Release или ручная передача zip.
+Скачайте zip со страницы релиза, распакуйте, запустите соответствующий `.bat` или `.exe`.
 
 Smoke после сборки:
 
