@@ -302,7 +302,7 @@ sim-runtime ui
 
 ### Windows exe (один бандл)
 
-Готовый zip после CI: [Releases → Sim Lab Windows (latest)](https://github.com/yacutedev1/vkr/releases/tag/sim-lab-latest)  
+Готовый zip после CI: [Releases → Windows Standalone](https://github.com/yacutedev1/vkr/releases/tag/windows-standalone-latest) (в т.ч. Sim Lab)  
 файл `sim_lab_windows_onedir.zip` → распаковать → `Launch_Sim_Lab.bat`.
 
 Локальная сборка:
