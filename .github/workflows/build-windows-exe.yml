@@ -243,7 +243,10 @@ jobs:
           Get-Item "sim_lab_windows_onedir.zip" | Format-List Name, Length
         shell: pwsh
 
+      # Actions artifact storage может быть исчерпан — см. continue-on-error.
+      # Релиз ниже кладёт zip в GitHub Releases (отдельная квота), без download-artifact.
       - name: Upload artifact
+        id: upload_artifact
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
@@ -252,20 +255,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Публичный zip на странице Releases — чтобы скачать без Actions.
-  publish_sim_lab_release:
-    needs: [sim_lab]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download sim_lab artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: sim_lab_windows_onedir-py3.11
-          path: release_assets
-
       - name: Publish / update GitHub Release
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: softprops/action-gh-release@v2
+        continue-on-error: true
         with:
           tag_name: sim-lab-latest
           name: Sim Lab Windows (latest)
@@ -278,7 +271,9 @@ jobs:
 
             Роботы: Ant, Hopper, Walker2d, HalfCheetah, G1.
             Не запускайте exe изнутри zip.
-          files: release_assets/sim_lab_windows_onedir.zip
+
+            Если Actions Artifacts пусты: этот Release обновляется прямо со сборочного runner.
+          files: sim_lab_windows_onedir.zip
           make_latest: true
           fail_on_unmatched_files: true
         env:
