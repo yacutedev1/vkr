@@ -18,11 +18,10 @@ pytestmark = pytest.mark.skipif(
     reason="CUDA/Warp unavailable",
 )
 
-from g1_rl.cpu_eval import eval_policy_cpu  # noqa: E402
-from g1_rl.ppo import PpoConfig, train_ppo  # noqa: E402
-
 
 def test_ppo_tiny_train_and_cpu_eval(tmp_path: Path):
+    from g1_rl.cpu_eval import eval_policy_cpu
+    from g1_rl.ppo import PpoConfig, train_ppo
     ckpt = tmp_path / "ppo_smoke.pt"
     result = train_ppo(
         PpoConfig(

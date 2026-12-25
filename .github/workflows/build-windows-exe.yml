@@ -30,7 +30,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        # Одна матрица — меньше дублирующих zip в Actions storage (квота артефактов).
+        python-version: ["3.11"]
 
     steps:
       - name: Checkout
@@ -95,18 +96,19 @@ jobs:
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: g1_demo_windows_onedir-py${{ matrix.python-version }}
           path: g1_demo_windows_onedir.zip
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
 
   ant_train:
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.11"]
 
     steps:
       - name: Checkout
@@ -172,11 +174,12 @@ jobs:
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: ant_train_windows_onedir-py${{ matrix.python-version }}
           path: ant_train_windows_onedir.zip
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
 
   sim_lab:
     runs-on: windows-latest
@@ -242,11 +245,12 @@ jobs:
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: sim_lab_windows_onedir-py${{ matrix.python-version }}
           path: sim_lab_windows_onedir.zip
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
 
   # Публичный zip на странице Releases — чтобы скачать без Actions.
   publish_sim_lab_release:
